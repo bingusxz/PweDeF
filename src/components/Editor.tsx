@@ -1117,6 +1117,55 @@ export function Editor({ tab, onUpdate, openNew, registerSave }: Props) {
     return () => window.removeEventListener('keydown', k);
   });
 
+  // ---------- paste a screenshot / copied picture onto the current page ----------
+  useEffect(() => {
+    const onPaste = async (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (/INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable)) return;
+      const item = Array.from(e.clipboardData?.items || []).find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+      const file = item?.getAsFile();
+      if (!file || !pdf || !sizes.length) return;
+      e.preventDefault();
+      try {
+        const src = await new Promise<string>((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(String(r.result));
+          r.onerror = () => rej(r.error);
+          r.readAsDataURL(file);
+        });
+        const img = await new Promise<HTMLImageElement>((res, rej) => {
+          const i = new Image();
+          i.onload = () => res(i);
+          i.onerror = () => rej(new Error('not an image'));
+          i.src = src;
+        });
+        const k = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+        let dataUrl = src;
+        if (k < 1) {
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.naturalWidth * k);
+          c.height = Math.round(img.naturalHeight * k);
+          c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+          dataUrl = c.toDataURL('image/png');
+        }
+        const pg = Math.min(current, sizes.length - 1);
+        const s = sizes[pg];
+        // screenshots are screen pixels: show at natural size, but never bigger than 80% of the page
+        const fit = Math.min(1, (s.w * 0.8) / img.naturalWidth, (s.h * 0.8) / img.naturalHeight);
+        const w = img.naturalWidth * fit, h = img.naturalHeight * fit;
+        const id = uid();
+        mutate((t) => ({ annots: [...t.annots, { id, page: pg, type: 'image', x: (s.w - w) / 2, y: (s.h - h) / 2, w, h, dataUrl, label: 'image' }] }));
+        setSelected(id);
+        setTool('select');
+        toast('Pasted. Drag to move, drag the corners to resize.', 'ok');
+      } catch {
+        toast("Couldn't paste that picture.", 'error');
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  });
+
   const selected = tab.annots.find((a) => a.id === selectedId) || null;
   const pendingCount = realEdits(tab.annots).length + Object.keys(tab.form).length;
   const redactCount = tab.annots.filter((a) => a.type === 'redact').length;

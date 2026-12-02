@@ -3,6 +3,13 @@ export type Release = { version: string; title: string; items: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: '1.2.7',
+    title: 'Paste a screenshot',
+    items: [
+      'Press Print Screen (or Win+Shift+S), open your PDF and press Ctrl+V: the picture lands on the page you are viewing. Drag it to move it, drag a corner to resize.',
+    ],
+  },
+  {
     version: '1.2.6',
     title: 'Recent files, tidied',
     items: [
