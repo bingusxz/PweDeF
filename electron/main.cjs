@@ -100,7 +100,23 @@ function createWindow() {
     if (!url.startsWith('app://') && !(DEV_URL && url.startsWith(DEV_URL))) e.preventDefault();
   });
 
-  win.once('ready-to-show', fitToScreen);
+  // open the way it was left; the first time, fill the screen
+  const stateFile = path.join(app.getPath('userData'), 'window-state.json');
+  let saved = null;
+  try { saved = JSON.parse(require('node:fs').readFileSync(stateFile, 'utf8')); } catch { /* first run */ }
+  const saveState = () => {
+    if (!win || win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
+    try { require('node:fs').writeFileSync(stateFile, JSON.stringify({ max: win.isMaximized(), bounds: win.isMaximized() ? (saved && saved.bounds) || null : win.getBounds() })); } catch { /* ignore */ }
+  };
+  if (saved && saved.bounds) win.setBounds(saved.bounds);
+  win.once('ready-to-show', () => {
+    if (!saved || saved.max) win.maximize();
+    else fitToScreen();
+  });
+  win.on('resize', saveState);
+  win.on('move', saveState);
+  win.on('maximize', saveState);
+  win.on('unmaximize', saveState);
   win.on('restore', fitToScreen);
   win.on('unmaximize', fitToScreen);
   win.on('show', fitToScreen);

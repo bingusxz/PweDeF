@@ -3901,3 +3901,13 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--serial); ou
 .newpdf-sheet { background: #fff; border: 1px solid var(--rule-2, #ccc); max-height: 150px; margin: 0 auto; box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
 .newpdf .field-row { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 @media (max-width: 640px) { .newpdf { grid-template-columns: 1fr; } }
+
+/* Home fits the window: the page itself does not scroll, only the Recent list does */
+@media (min-width: 901px) {
+  .home { align-items: stretch; overflow: auto; }
+  .home-sheet.home-v2 { height: 100%; min-height: 520px; margin: 0 auto; }
+  .home-v2 .home-rail { overflow-y: auto; min-height: 0; }
+  .home-v2 .home-main { min-height: 0; overflow: hidden; }
+  .home-v2 .home-main > .recent { flex: 1; min-height: 0; overflow-y: auto; }
+  .home-v2 .recent-table thead th { position: sticky; top: 0; background: var(--paper); z-index: 1; }
+}

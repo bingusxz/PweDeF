@@ -3,6 +3,14 @@ export type Release = { version: string; title: string; items: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: '1.2.9',
+    title: 'Home fits your window',
+    items: [
+      'The home screen now fits the window: the tools stay in place and only the Recent list scrolls, instead of the whole page.',
+      'PweDeF opens filling the screen the first time, then remembers the size and place you left it.',
+    ],
+  },
+  {
     version: '1.2.8',
     title: 'New PDF, and screenshots to PDF',
     items: [
