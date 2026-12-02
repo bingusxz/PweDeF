@@ -3890,3 +3890,14 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--serial); ou
 .home-v2 .recent-open, .home-v2 .recent-open:hover:not(:disabled) { background: transparent !important; border-color: transparent; padding: 2px 0; }
 .home-v2 .recent-row .icon-btn:hover:not(:disabled) { background: rgba(64, 30, 65, 0.1); }
 .home-v2 .recent-table tbody tr:hover td { background: rgba(255, 207, 103, 0.22); }
+
+/* New PDF dialog */
+.newpdf { display: grid; grid-template-columns: 1fr 230px; gap: 16px; }
+.newpdf-tpls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: start; }
+.newpdf-tpl { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px; text-transform: none; letter-spacing: 0; }
+.newpdf-tpl span { font-size: 11px; opacity: 0.65; }
+.newpdf-tpl.on { outline: 2px solid var(--accent, #1d4fbf); }
+.newpdf-side { display: flex; flex-direction: column; gap: 10px; }
+.newpdf-sheet { background: #fff; border: 1px solid var(--rule-2, #ccc); max-height: 150px; margin: 0 auto; box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
+.newpdf .field-row { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+@media (max-width: 640px) { .newpdf { grid-template-columns: 1fr; } }

@@ -3,6 +3,14 @@ export type Release = { version: string; title: string; items: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: '1.2.8',
+    title: 'New PDF, and screenshots to PDF',
+    items: [
+      'New PDF (Ctrl+N, or the New PDF button): choose a paper size and portrait or landscape, then start blank or from a template. Templates: lined and grid paper, letterhead, simple form, request form, invoice, meeting notes, checklist and attendance sheet. The forms can be typed into.',
+      'Copied a screenshot? On the home screen press Ctrl+V and it becomes a PDF straight away.',
+    ],
+  },
+  {
     version: '1.2.7',
     title: 'Paste a screenshot',
     items: [

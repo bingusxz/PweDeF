@@ -22,6 +22,8 @@ import { Icon } from './components/Icon';
 import { onToast, toast, errText, type ToastMsg } from './lib/toast';
 import { uid } from './lib/util';
 import { IMAGE_FILTERS, imagesFilesToPdf } from './lib/convert';
+import { NewPdfDialog } from './components/NewPdfDialog';
+import { createDocument, TEMPLATES } from './lib/newDoc';
 
 interface Recent {
   path: string;
@@ -177,6 +179,7 @@ export default function App() {
 
   const [caps, setCaps] = useState<{ office: boolean; libreoffice: boolean } | null>(null);
   const [urlDialog, setUrlDialog] = useState(false);
+  const [newPdfOpen, setNewPdfOpen] = useState(false);
   const [convertAsk, setConvertAsk] = useState<ConvertKind | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   useEffect(() => {
@@ -300,6 +303,9 @@ export default function App() {
       if (mod && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         openDialog();
+      } else if (mod && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setNewPdfOpen(true);
       } else if (mod && e.key.toLowerCase() === 'w' && active) {
         e.preventDefault();
         closeTab(active);
@@ -311,6 +317,26 @@ export default function App() {
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
+  });
+
+  // Ctrl+V on the home screen: a screenshot or copied picture becomes a PDF straight away (with a document open, the editor pastes it onto the page instead)
+  useEffect(() => {
+    const onPaste = async (e: ClipboardEvent) => {
+      if (active) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (/INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable)) return;
+      const f = Array.from(e.clipboardData?.items || []).find((i) => i.kind === 'file' && i.type.startsWith('image/'))?.getAsFile();
+      if (!f) return;
+      e.preventDefault();
+      try {
+        const ext = f.type === 'image/jpeg' ? 'jpg' : 'png';
+        openNew(await imagesFilesToPdf([{ name: 'pasted.' + ext, data: new Uint8Array(await f.arrayBuffer()) }]), 'Screenshot.pdf');
+      } catch (err) {
+        toast(errText(err), 'error');
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
   });
 
   // drag & drop files from Explorer
@@ -391,6 +417,9 @@ export default function App() {
               </button>
             </div>
           ))}
+          <button className="icon-btn" onClick={() => setNewPdfOpen(true)} title="New PDF (Ctrl+N)" aria-label="New PDF">
+            <Icon name="add" />
+          </button>
           <button className="icon-btn" onClick={openDialog} title="Open (Ctrl+O)">
             <Icon name="add" />
           </button>
@@ -421,6 +450,7 @@ export default function App() {
             version={version}
             caps={caps}
             onAction={hubAction}
+            onNew={() => setNewPdfOpen(true)}
             onRemoveRecent={(r) => {
               const next = recent.filter((x) => x.path !== r.path);
               localStorage.setItem(RKEY, JSON.stringify(next));
@@ -564,6 +594,20 @@ export default function App() {
           }}
         />
       )}
+      {newPdfOpen && (
+        <NewPdfDialog
+          onClose={() => setNewPdfOpen(false)}
+          onCreate={async (o) => {
+            setNewPdfOpen(false);
+            try {
+              const t = TEMPLATES.find((x) => x.id === o.template);
+              openNew(await createDocument(o), (t && t.id !== 'blank' ? t.title : 'New PDF') + '.pdf');
+            } catch (e) {
+              toast(errText(e), 'error');
+            }
+          }}
+        />
+      )}
       {urlDialog && (
         <UrlDialog
           onClose={() => setUrlDialog(false)}
@@ -623,6 +667,7 @@ function Home({
   version,
   caps,
   onAction,
+  onNew,
   onRecent,
   onRemoveRecent,
   onClearRecent,
@@ -632,6 +677,7 @@ function Home({
   version: string;
   caps: { office: boolean; libreoffice: boolean } | null;
   onAction: (a: HubAction) => void;
+  onNew: () => void;
   onRecent: (r: Recent) => void;
   onRemoveRecent: (r: Recent) => void;
   onClearRecent: () => void;
@@ -672,7 +718,10 @@ function Home({
           <button className="primary big" onClick={() => onAction('open')}>
             <Icon name="open" size={18} /> Open PDF
           </button>
-          <p className="rail-drop">or drop files anywhere on this window</p>
+          <button className="rail-btn" onClick={onNew}>
+            <Icon name="add" size={16} /> New PDF
+          </button>
+          <p className="rail-drop">or drop files anywhere on this window. Copied a screenshot? Press Ctrl+V to make it a PDF.</p>
           <h2 className="rail-title">{Object.keys(uses).length ? 'Your most used' : 'Quick tools'}</h2>
           {top.map((a) => {
             const t = ALL_TOOLS.find((x) => x.a === a)!;
