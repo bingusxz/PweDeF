@@ -1,6 +1,6 @@
 // PweDeF — Electron main process.
 // Owns windows, native dialogs, file system access, and auto-update.
-const { app, BrowserWindow, dialog, ipcMain, protocol, net, shell, Menu, nativeTheme, screen } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, protocol, net, shell, Menu, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
@@ -30,14 +30,23 @@ async function readPdf(p) {
 
 let rendererReady = false;
 
+function rendererContents() {
+  if (!win || win.isDestroyed()) return null;
+  const { webContents } = win;
+  return webContents.isDestroyed() ? null : webContents;
+}
+
 async function sendOpenFiles(paths) {
-  if (!win || !rendererReady) {
+  if (!rendererReady || !rendererContents()) {
     pendingFiles.push(...paths);
     return;
   }
   for (const p of paths) {
     try {
-      win.webContents.send('files:open', [await readPdf(p)]);
+      const file = await readPdf(p);
+      const contents = rendererContents();
+      if (rendererReady && contents) contents.send('files:open', [file]);
+      else pendingFiles.push(p);
     } catch (e) {
       console.error('open failed', p, e);
     }
@@ -53,10 +62,6 @@ const CSP = [
   "img-src 'self' app: blob: data:",
   "font-src 'self' app: data:",
 ].join('; ');
-
-// Keep Electron's native surfaces in the app's light paper theme.
-nativeTheme.themeSource = 'light';
-const chrome = () => ({ color: '#f2e4cf', symbolColor: '#401e41', bg: '#e7d8bf' });
 
 /** Keeps the window inside the usable screen area (not under the taskbar or off the bottom of a small display). */
 function fitToScreen() {
@@ -78,11 +83,12 @@ function createWindow() {
     height: Math.min(900, wa.height),
     minWidth: Math.min(900, wa.width),
     minHeight: Math.min(600, wa.height),
-    backgroundColor: chrome().bg,
+    backgroundColor: '#fbfcfd',
     title: 'PweDeF',
     icon: path.join(__dirname, 'icon.png'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: chrome().color, symbolColor: chrome().symbolColor, height: 40 },
+    // Let the app's single title bar provide the background behind native controls.
+    titleBarOverlay: { color: '#00000000', symbolColor: '#163745', height: 42 },
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -122,9 +128,14 @@ function createWindow() {
   win.on('show', fitToScreen);
 
   win.on('close', (e) => {
-    if (win.__allowClose) return;
+    const contents = rendererContents();
+    if (win.__allowClose || !contents) return;
     e.preventDefault();
-    win.webContents.send('app:before-close');
+    contents.send('app:before-close');
+  });
+  win.once('closed', () => {
+    rendererReady = false;
+    win = null;
   });
 
   win.webContents.on('did-start-loading', () => (rendererReady = false));
@@ -430,7 +441,7 @@ ipcMain.handle('app:version', () => app.getVersion());
 // Windows won't let an app make itself the default: open the Default apps page so the user can choose PweDeF for .pdf
 ipcMain.handle('app:defaultApps', () => shell.openExternal('ms-settings:defaultapps'));
 ipcMain.handle('app:confirmClose', () => {
-  if (win) {
+  if (win && !win.isDestroyed()) {
     win.__allowClose = true;
     win.close();
   }
@@ -451,10 +462,11 @@ let updaterRef = null;
 // what the window should show about an update; resent when the window finishes loading (a notice sent too early would be lost)
 let updateState = null;
 function pushUpdateState() {
-  if (!win || !updateState) return;
-  win.webContents.send('update:available', updateState.version);
-  if (updateState.ready) win.webContents.send('update:ready', updateState.version);
-  else win.webContents.send('update:progress', updateState.percent || 0);
+  const contents = rendererContents();
+  if (!rendererReady || !contents || !updateState) return;
+  contents.send('update:available', updateState.version);
+  if (updateState.ready) contents.send('update:ready', updateState.version);
+  else contents.send('update:progress', updateState.percent || 0);
 }
 function setupAutoUpdate() {
   if (DEV_URL || !app.isPackaged) return;
@@ -468,15 +480,15 @@ function setupAutoUpdate() {
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on('update-available', (info) => {
     updateState = { version: info.version, ready: false, percent: 0 };
-    if (win && rendererReady) win.webContents.send('update:available', info.version);
+    if (rendererReady) rendererContents()?.send('update:available', info.version);
   });
   autoUpdater.on('download-progress', (p) => {
     if (updateState) updateState.percent = Math.round(p.percent);
-    if (win && rendererReady) win.webContents.send('update:progress', Math.round(p.percent));
+    if (rendererReady) rendererContents()?.send('update:progress', Math.round(p.percent));
   });
   autoUpdater.on('update-downloaded', (info) => {
     updateState = { version: info.version, ready: true, percent: 100 };
-    if (win && rendererReady) win.webContents.send('update:ready', info.version);
+    if (rendererReady) rendererContents()?.send('update:ready', info.version);
   });
   autoUpdater.on('error', (err) => console.error('updater', err));
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
@@ -515,9 +527,10 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
+    const current = win;
+    if (current && !current.isDestroyed()) {
+      if (current.isMinimized()) current.restore();
+      if (!current.isDestroyed()) current.focus();
     }
     sendOpenFiles(pdfArgs(argv));
   });

@@ -90,5 +90,5 @@ export const LICENSES: LicenseEntry[] = [
   { name: 'Electron', what: 'Desktop app shell', license: 'MIT' },
   { name: 'electron-updater', what: 'Automatic updates', license: 'MIT' },
   { name: 'Lucide icons', what: 'Icons', license: 'ISC' },
-  { name: 'Barlow Condensed and Courier Prime fonts', what: 'Headings and typewriter text', license: 'SIL Open Font License 1.1' },
+  { name: 'Bricolage Grotesque', what: 'PweDeF wordmark', license: 'SIL Open Font License 1.1' },
 ];

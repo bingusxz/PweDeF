@@ -33,6 +33,8 @@ const snap = (t: DocTab): Snapshot => ({ bytes: t.bytes, annots: t.annots, form:
 
 interface Props {
   tab: DocTab;
+  pageClipboard: Uint8Array | null;
+  setPageClipboard: (bytes: Uint8Array) => void;
   onUpdate: (fn: (t: DocTab) => DocTab) => void;
   openNew: (bytes: Uint8Array, name: string) => void;
   registerSave: (fn: (as?: boolean) => Promise<boolean>) => void;
@@ -40,7 +42,7 @@ interface Props {
 
 const TOOL_GROUPS: { tool: Tool; icon: string; label: string; key?: string }[][] = [
   [
-    { tool: 'select', icon: 'select', label: 'Select (V)', key: 'v' },
+    { tool: 'select', icon: 'select', label: 'Select (V): click text to edit or drag objects to move', key: 'v' },
     { tool: 'hand', icon: 'hand', label: 'Pan (H)', key: 'h' },
   ],
   [
@@ -83,7 +85,7 @@ const SHORT: Partial<Record<Tool, string>> = {
 const COLORS = ['#111111', '#c62828', '#1d5fbf', '#1f8a3b', '#d97706', '#6b3fbf', '#ffffff'];
 const HL_COLORS = ['#ffe14d', '#7ee08a', '#7cc7ff', '#ff9ccf', '#ffb35c'];
 
-export function Editor({ tab, onUpdate, openNew, registerSave }: Props) {
+export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew, registerSave }: Props) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   // bumps every time a freshly loaded document is shown; keys pages so they never show stale content
   const [loadId, setLoadId] = useState(0);
@@ -138,6 +140,7 @@ export function Editor({ tab, onUpdate, openNew, registerSave }: Props) {
 
   const viewerRef = useRef<HTMLDivElement>(null);
   const pageEls = useRef<(HTMLDivElement | null)[]>([]);
+  const nextPage = useRef<number | null>(null);
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const pdfRef = useRef(pdf);
@@ -315,11 +318,12 @@ export function Editor({ tab, onUpdate, openNew, registerSave }: Props) {
 
   /** Run a page-level operation on the current (baked) bytes. */
   const run = useCallback(
-    async (label: string, fn: (bytes: Uint8Array) => Promise<Uint8Array>) => {
+    async (label: string, fn: (bytes: Uint8Array) => Promise<Uint8Array>, goTo?: number) => {
       setBusy({ msg: label });
       try {
         const base = await produceBytes();
         const out = await fn(base);
+        if (goTo !== undefined) nextPage.current = goTo;
         mutate((t) => ({ bytes: out, annots: [], form: {}, rev: t.rev + 1 }));
         setSelected(null);
         return true;
@@ -586,16 +590,21 @@ export function Editor({ tab, onUpdate, openNew, registerSave }: Props) {
         setBusy(null);
       }
     },
-    duplicate: (idx) =>
-      run('Duplicating…', async (b) => {
-        const n = pdf!.numPages;
-        const order: number[] = [];
-        for (let i = 0; i < n; i++) {
-          order.push(i);
-          if (idx.includes(i)) order.push(i);
-        }
-        return ops.reorderPages(b, order);
-      }),
+    duplicate: (idx) => run('Duplicating pages…', (b) => ops.duplicatePages(b, idx), idx[0] + 1),
+    copy: async (idx) => {
+      setBusy({ msg: 'Copying pages…' });
+      try {
+        setPageClipboard(await ops.copyPages(await produceBytes(), idx));
+        toast(idx.length === 1 ? 'Page copied' : `${idx.length} pages copied`, 'ok');
+      } catch (e) {
+        toast(errText(e), 'error');
+      } finally {
+        setBusy(null);
+      }
+    },
+    paste: (at) => {
+      if (pageClipboard) void run('Pasting pages…', (b) => ops.insertPdf(b, pageClipboard, at), at);
+    },
     insertBlank: (at) => run('Inserting page…', (b) => ops.insertBlank(b, at)),
     insertFile: async (at) => {
       const files = await window.acro.openPdfs({ title: 'Insert pages from…' });
@@ -955,6 +964,12 @@ export function Editor({ tab, onUpdate, openNew, registerSave }: Props) {
     const top = el.offsetTop - 16 + (rect ? rect.y * zoom - v.clientHeight / 3 : 0);
     v.scrollTo({ top, behavior: 'smooth' });
   };
+  useEffect(() => {
+    const i = nextPage.current;
+    if (i === null || !pageEls.current[i] || !viewerRef.current?.clientHeight) return;
+    nextPage.current = null;
+    scrollTo(i);
+  }, [loadId]);
   const registerEl = useCallback((i: number, el: HTMLDivElement | null) => {
     pageEls.current[i] = el;
   }, []);
@@ -1400,7 +1415,7 @@ export function Editor({ tab, onUpdate, openNew, registerSave }: Props) {
           </nav>
           {panel && pdf && (
             <aside className="side-panel">
-              {panel === 'pages' && <Thumbnails pdf={pdf} rev={loadId} current={current} actions={pageActions} />}
+              {panel === 'pages' && <Thumbnails pdf={pdf} rev={loadId} current={current} busy={!!busy} canPaste={!!pageClipboard} actions={pageActions} />}
               {panel === 'bookmarks' && (
                 <BookmarksPanel pdf={pdf} rev={loadId} current={current} onGo={(p) => scrollTo(p)} onSave={(tree) => run('Updating bookmarks…', (b) => nav.writeOutline(b, tree))} />
               )}
@@ -1615,7 +1630,7 @@ function ContextBar({
   };
 
   const hints: Partial<Record<Tool, string>> = {
-    select: 'Select & copy text · click markup to move/resize · fill form fields directly on the page',
+    select: 'Click text to edit · drag over text to select it · click markup to move or resize',
     editText: 'Every outlined piece of text can be edited: click it, type, then Save. It keeps the original font and size. No outlines? The page is a scan; run All tools → OCR first.',
     highlight: 'Select text to highlight it, or drag a box on scanned pages.',
     underline: 'Select text to underline it.',

@@ -79,6 +79,21 @@ check(fd.getForm().getFields().length === 0, 'flatten removes form fields');
 check((await ops.pageCount(await ops.deletePages(base, [1]))) === 2, 'delete page');
 const reordered = await ops.reorderPages(base, [2, 0, 1]);
 check((await text(reordered))[0].includes('Original page 3'), 'reorder pages');
+{
+  const duplicate = await ops.duplicatePages(baked, [0, 1]);
+  const pages = await text(duplicate);
+  check(pages.length === 5 && pages[0].includes('EDITED invoice total 2500') &&
+    pages[1].includes('EDITED invoice total 2500') && pages[1].includes('Acme') && pages[2] === pages[3] &&
+    pages[4].includes('Original page 3'), 'duplicate inserts each selected page and its edits after the original');
+  const doc = await PDFDocument.load(duplicate);
+  check(new Set(doc.getPages().map((p) => p.ref.toString())).size === 5, 'duplicate pages have independent PDF references');
+  check(doc.getForm().getTextField('customer').getText() === 'Acme', 'duplicating keeps the original form editable');
+
+  const copied = await ops.copyPages(baked, [1]);
+  const pasted = await text(await ops.insertPdf(base, copied, 2));
+  check(pasted.length === 4 && pasted[2].includes('Added note') && pasted[3].includes('Original page 3'),
+    'paste inserts the selected edited page at the destination');
+}
 const rot = await PDFDocument.load(await ops.rotatePages(base, [0], 90));
 check(rot.getPage(0).getRotation().angle === 90, 'rotate page');
 check((await ops.pageCount(await ops.merge([base, base]))) === 6, 'merge');

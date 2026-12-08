@@ -41,6 +41,7 @@ let downSeq = 0;
 if (typeof window !== 'undefined') window.addEventListener('pointerdown', () => void downSeq++, true);
 
 const DRAW_TOOLS = new Set(['ink', 'rect', 'ellipse', 'line', 'arrow', 'whiteout', 'redact', 'text', 'note', 'mark', 'place', 'hand', 'certsign', 'field', 'pickup']);const MARKUP_TOOLS = new Set(['highlight', 'underline', 'strike']);
+const PAGE_RELEASE_DELAY_MS = 350;
 
 function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
   const ed = useEditor();
@@ -95,9 +96,14 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
     const canvas = canvasRef.current!;
     const dpr = window.devicePixelRatio || 1;
     const vp = page.getViewport({ scale: zoom * dpr });
+    const width = Math.ceil(vp.width);
+    const height = Math.ceil(vp.height);
+    // A page that returns before eviction can reuse the completed render.
+    if (canvas.width === width && canvas.height === height) return;
     const off = document.createElement('canvas');
-    off.width = Math.ceil(vp.width);
-    off.height = Math.ceil(vp.height);
+    off.width = width;
+    off.height = height;
+    let active = true;
     const task = page.render({
       canvasContext: off.getContext('2d')!,
       viewport: vp,
@@ -105,13 +111,18 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
     });
     task.promise
       .then(() => {
-        canvas.width = off.width;
-        canvas.height = off.height;
+        if (!active) return;
+        canvas.width = width;
+        canvas.height = height;
         canvas.getContext('2d')!.drawImage(off, 0, 0);
         setRendered(true);
       })
-      .catch(() => {});
-    return () => task.cancel();
+      .catch(() => {})
+      .finally(() => { off.width = 0; });
+    return () => {
+      active = false;
+      task.cancel();
+    };
   }, [page, visible, zoom]);
 
   // selectable text layer
@@ -478,8 +489,9 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
   };
 
   const onTextClick = (e: React.MouseEvent) => {
-    if (tool !== 'editText' || !page) return;
-    const span = (e.target as HTMLElement).closest('span') as HTMLElement | null;
+    if ((tool !== 'editText' && tool !== 'select') || !page) return;
+    if (tool === 'select' && (e.shiftKey || e.ctrlKey || e.metaKey || window.getSelection()?.isCollapsed === false)) return;
+    const span = (e.target as HTMLElement).closest<HTMLElement>('span[data-item]');
     if (!span || !textRef.current!.contains(span) || !span.textContent?.trim()) return;
     const r = span.getBoundingClientRect();
     const [cx, cy] = toPage(r.left + r.width / 2, r.top + r.height / 2);
@@ -573,9 +585,26 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
   const previewCanvas = useRef<HTMLCanvasElement>(null);
   const [painted, setPainted] = useState<Annot[] | null>(null);
   useEffect(() => {
+    if (visible) return;
+    const canvas = canvasRef.current!;
+    const preview = previewCanvas.current!;
+    if (!canvas.width && !preview.width) return;
+    // Keep the page frame and annotations in place, but release the large backing
+    // stores after a short grace period for fast scrolls and tab switches.
+    const timer = window.setTimeout(() => {
+      canvas.width = 0;
+      preview.width = 0;
+      setRendered(false);
+      setPainted(null);
+    }, PAGE_RELEASE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [visible]);
+  useEffect(() => {
     if (!visible || !page || !replacements.length) return;
     let active = true;
     let preview: PDFDocumentProxy | undefined;
+    let task: ReturnType<PDFPageProxy['render']> | undefined;
+    let buffer: HTMLCanvasElement | undefined;
     const paint = async () => {
       const { bake } = await import('../lib/bake');
       if (!active) return;
@@ -591,11 +620,13 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
       try {
         if (!active) return;
         const sheet = await preview.getPage(index + 1);
+        if (!active) return;
         const viewport = sheet.getViewport({ scale: zoom * (window.devicePixelRatio || 1) });
-        const buffer = document.createElement('canvas');
+        buffer = document.createElement('canvas');
         buffer.width = Math.ceil(viewport.width);
         buffer.height = Math.ceil(viewport.height);
-        await sheet.render({ viewport, canvasContext: buffer.getContext('2d')!, annotationMode: pdfjs.AnnotationMode.ENABLE_FORMS }).promise;
+        task = sheet.render({ viewport, canvasContext: buffer.getContext('2d')!, annotationMode: pdfjs.AnnotationMode.ENABLE_FORMS });
+        await task.promise;
         const target = previewCanvas.current;
         if (!active || !target) return;
         target.width = buffer.width;
@@ -603,11 +634,12 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
         target.getContext('2d')!.drawImage(buffer, 0, 0);
         setPainted(replacements);
       } finally {
+        if (buffer) buffer.width = 0;
         await preview.destroy();
       }
     };
     const timer = window.setTimeout(() => { paint().catch(() => {}); }, 100);
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => { active = false; task?.cancel(); window.clearTimeout(timer); };
   }, [pdf, page, index, zoom, visible, replacements]);
   const showPreview = painted === replacements && visible;
   const pageAnnots = ed.annots.filter((a) => a.page === index && !(a.type === 'field' && a.gone));
@@ -627,8 +659,8 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
       onPointerDown={onWrapPointerDown}
       onPointerUp={onWrapPointerUp}
     >
-      <canvas ref={canvasRef} className="page-canvas" style={{ width: W, height: H }} />
-      <canvas ref={previewCanvas} className="page-canvas" aria-hidden="true"
+      <canvas ref={canvasRef} className="page-canvas" width={0} height={0} style={{ width: W, height: H }} />
+      <canvas ref={previewCanvas} className="page-canvas" width={0} height={0} aria-hidden="true"
         style={{ width: W, height: H, display: showPreview ? 'block' : 'none', pointerEvents: 'none' }} />
       {!rendered && <div className="page-loading">Loading page {index + 1}…</div>}
       <div ref={textRef} className={`textLayer ${textOnTop ? 'on-top' : ''}`} onClick={onTextClick} />
@@ -883,7 +915,7 @@ function startMove(e: React.PointerEvent, a: Annot, ed: ReturnType<typeof useEdi
   if (e.button !== 0) return;
   e.stopPropagation();
   e.preventDefault();
-  const wasSelected = ed.selectedId === a.id; // clicking an already selected text box (without dragging) starts editing it
+  const opensEditor = a.type === 'text' || a.type === 'replace' || (a.type === 'note' && ed.selectedId === a.id);
   ed.select(a.id);
   const sx = e.clientX, sy = e.clientY;
   let moved = false;
@@ -900,7 +932,7 @@ function startMove(e: React.PointerEvent, a: Annot, ed: ReturnType<typeof useEdi
   const up = () => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
-    if (!moved && wasSelected && (a.type === 'text' || a.type === 'replace' || a.type === 'note')) ed.edit(a.id);
+    if (!moved && opensEditor) ed.edit(a.id);
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);

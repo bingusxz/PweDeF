@@ -1,5 +1,5 @@
 // Page-level operations (Acrobat "Organize Pages", "Combine", "Split", watermark, numbering...).
-import { PDFArray, PDFDocument, StandardFonts, rgb, degrees, PageSizes } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, StandardFonts, rgb, degrees, PageSizes } from 'pdf-lib';
 import { hexToRgb01, winAnsiSafe } from './util';
 import { pruneUnreachable } from './prune';
 
@@ -29,21 +29,39 @@ export async function deletePages(bytes: Uint8Array, indices: number[]) {
   return save(doc);
 }
 
-/** order = new sequence of old page indices (may contain duplicates for "duplicate page") */
+/** Reorder the original pages so forms, outlines and metadata stay with the document. */
 export async function reorderPages(bytes: Uint8Array, order: number[]) {
   const src = await load(bytes);
-  const unique = new Set(order).size === order.length && order.length === src.getPageCount();
-  if (unique) {
-    // Keep the same document (preserves forms, outlines, metadata).
-    const pages = src.getPages();
-    for (let i = pages.length - 1; i >= 0; i--) src.removePage(i);
-    order.forEach((oi) => src.addPage(pages[oi]));
-    return save(src);
-  }
-  const out = await PDFDocument.create();
-  const copied = await out.copyPages(src, order);
-  copied.forEach((p) => out.addPage(p));
-  return save(out);
+  const pages = src.getPages();
+  for (let i = pages.length - 1; i >= 0; i--) src.removePage(i);
+  order.forEach((i) => src.addPage(pages[i]));
+  return save(src);
+}
+
+// A copied form page captures its visible values. Its widgets would otherwise
+// point to fields outside the copied page or share a field name with the original.
+async function loadPageCopies(bytes: Uint8Array, indices: number[]) {
+  const source = await load(bytes);
+  const hasWidgets = indices.some((i) => source.getPage(i).node.Annots()?.asArray().some(
+    (ref) => source.context.lookupMaybe(ref, PDFDict)?.get(PDFName.of('Subtype')) === PDFName.of('Widget'),
+  ));
+  if (hasWidgets && source.catalog.getAcroForm()) source.getForm().flatten({ updateFieldAppearances: false });
+  return source;
+}
+
+export async function copyPages(bytes: Uint8Array, indices: number[]) {
+  const source = await loadPageCopies(bytes, indices);
+  const doc = await PDFDocument.create();
+  for (const page of await doc.copyPages(source, indices)) doc.addPage(page);
+  return save(doc);
+}
+
+export async function duplicatePages(bytes: Uint8Array, indices: number[]) {
+  const doc = await load(bytes);
+  const source = await loadPageCopies(bytes, indices);
+  const copies = await doc.copyPages(source, indices);
+  copies.forEach((page, offset) => doc.insertPage(indices[offset] + offset + 1, page));
+  return save(doc);
 }
 
 export async function extractPages(bytes: Uint8Array, indices: number[]) {

@@ -3,6 +3,16 @@ export type Release = { version: string; title: string; items: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: '1.2.10',
+    title: 'A new look and easier PDF editing',
+    items: [
+      'Paper Snail is the new PweDeF logo. Home puts recent files first, with tool categories and your most-used actions below.',
+      'Click editable text directly on the page to start editing. Drag across text to select it.',
+      'Select a thumbnail in Pages to duplicate it, or use Ctrl+C and Ctrl+V to copy and paste pages between PDFs.',
+      'Scrolling uses less memory by releasing rendered pages outside the viewport. Opening PDFs while the app is closing is now handled safely.',
+    ],
+  },
+  {
     version: '1.2.9',
     title: 'Home fits your window',
     items: [

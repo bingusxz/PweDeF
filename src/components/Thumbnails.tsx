@@ -7,6 +7,8 @@ export interface PageActions {
   remove(indices: number[]): void;
   extract(indices: number[]): void;
   duplicate(indices: number[]): void;
+  copy(indices: number[]): void;
+  paste(at: number): void;
   insertBlank(at: number): void;
   insertFile(at: number): void;
   reorder(order: number[]): void;
@@ -17,11 +19,15 @@ export function Thumbnails({
   pdf,
   rev,
   current,
+  busy,
+  canPaste,
   actions,
 }: {
   pdf: PDFDocumentProxy;
   rev: number;
   current: number;
+  busy: boolean;
+  canPaste: boolean;
   actions: PageActions;
 }) {
   const n = pdf.numPages;
@@ -33,7 +39,7 @@ export function Thumbnails({
     setSel([]);
   }, [rev]);
 
-  const click = (i: number, e: React.MouseEvent) => {
+  const click = (i: number, e: React.MouseEvent | React.KeyboardEvent) => {
     if (e.shiftKey) {
       const [a, b] = [Math.min(anchor.current, i), Math.max(anchor.current, i)];
       setSel(Array.from({ length: b - a + 1 }, (_, k) => a + k));
@@ -48,6 +54,7 @@ export function Thumbnails({
   };
 
   const target = sel.length ? [...sel].sort((a, b) => a - b) : [current];
+  const insertAt = target[target.length - 1] + 1;
 
   const drop = (to: number, e: React.DragEvent) => {
     e.preventDefault();
@@ -62,7 +69,17 @@ export function Thumbnails({
   };
 
   return (
-    <div className="thumbs-panel">
+    <div className="thumbs-panel" onKeyDown={(e) => {
+      if (busy || !(e.ctrlKey || e.metaKey) || e.altKey || e.repeat) return;
+      const key = e.key.toLowerCase();
+      if (key === 'c') {
+        e.preventDefault();
+        actions.copy(target);
+      } else if (key === 'v' && canPaste) {
+        e.preventDefault();
+        actions.paste(insertAt);
+      }
+    }}>
       <div className="panel-toolbar">
         <button className="icon-btn" title="Rotate left" onClick={() => actions.rotate(target, -90)}>
           <Icon name="rotL" />
@@ -70,21 +87,23 @@ export function Thumbnails({
         <button className="icon-btn" title="Rotate right" onClick={() => actions.rotate(target, 90)}>
           <Icon name="rotR" />
         </button>
-        <button className="icon-btn" title="Duplicate" onClick={() => actions.duplicate(target)}>
-          <Icon name="copy" />
-        </button>
         <button className="icon-btn" title="Extract to new PDF" onClick={() => actions.extract(target)}>
           <Icon name="extract" />
         </button>
-        <button className="icon-btn" title="Insert blank page after" onClick={() => actions.insertBlank(target[target.length - 1] + 1)}>
+        <button className="icon-btn" title="Insert blank page after selection" onClick={() => actions.insertBlank(insertAt)}>
           <Icon name="plus" />
         </button>
-        <button className="icon-btn" title="Insert pages from PDF after" onClick={() => actions.insertFile(target[target.length - 1] + 1)}>
+        <button className="icon-btn" title="Insert pages from PDF after" onClick={() => actions.insertFile(insertAt)}>
           <Icon name="merge" />
         </button>
         <button className="icon-btn danger" title="Delete pages" onClick={() => actions.remove(target)}>
           <Icon name="trash" />
         </button>
+      </div>
+      <div className="panel-toolbar page-copy-actions">
+        <button className="icon-btn" title="Duplicate selected pages" onClick={() => actions.duplicate(target)}>Duplicate</button>
+        <button className="icon-btn" title="Copy selected pages (Ctrl+C)" onClick={() => actions.copy(target)}>Copy</button>
+        <button className="icon-btn" title="Paste copied pages after selection (Ctrl+V)" disabled={!canPaste} onClick={() => actions.paste(insertAt)}>Paste</button>
       </div>
       <div className="panel-hint">
         {sel.length > 1 ? `${sel.length} pages selected` : 'Click, Ctrl/Shift-click to select · drag to reorder'}
@@ -95,6 +114,16 @@ export function Thumbnails({
             key={`${rev}-${i}`}
             className={`thumb ${sel.includes(i) ? 'sel' : ''} ${current === i ? 'current' : ''} ${dragOver === i ? 'drop' : ''}`}
             draggable
+            role="button"
+            tabIndex={0}
+            aria-label={`Page ${i + 1}`}
+            aria-pressed={sel.includes(i) || (!sel.length && current === i)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' && e.key !== ' ') return;
+              e.preventDefault();
+              e.stopPropagation();
+              click(i, e);
+            }}
             onDragStart={(e) => e.dataTransfer.setData('text/acro-page', String(i))}
             onDragOver={(e) => {
               e.preventDefault();

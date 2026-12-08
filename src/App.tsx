@@ -45,6 +45,7 @@ function newTab(bytes: Uint8Array, name: string, path: string | null, protect?: 
 }
 
 export default function App() {
+  const [pageClipboard, setPageClipboard] = useState<Uint8Array | null>(null);
   const [tabs, setTabs] = useState<DocTab[]>([]);
   const [active, setActive] = useState<string | null>(null);
   const [batch, setBatch] = useState(false);
@@ -361,6 +362,10 @@ export default function App() {
 
   const updateTab = useCallback((id: string) => (fn: (t: DocTab) => DocTab) => setTabs((cur) => cur.map((t) => (t.id === id ? fn(t) : t))), []);
   const activeTab = tabs.find((t) => t.id === active) || null;
+  const activeName = activeTab?.name;
+  useEffect(() => {
+    document.title = activeName ? `${activeName} — PweDeF` : 'PweDeF';
+  }, [activeName]);
 
   // F1 opens Help from anywhere
   useEffect(() => {
@@ -395,37 +400,40 @@ export default function App() {
       onDrop={onDrop}
     >
       <header className="titlebar">
-        <button className={`brand ${!activeTab ? 'on' : ''}`} onClick={() => setActive(null)} title="All tools (home)">
-          <Wordmark />
-        </button>
-        <div className="tabs">
-          {tabs.map((t) => (
-            <div key={t.id} className={`tab ${t.id === active ? 'on' : ''}`} onClick={() => setActive(t.id)} title={t.path || t.name}>
-              <span className="tab-name">
-                {t.dirty && <span className="dot" />}
-                {t.name}
-              </span>
-              <button
-                className="tab-x"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closeTab(t.id);
-                }}
-                aria-label="Close tab"
-              >
-                <Icon name="close" size={12} />
+        <div className="titlebar-content">
+          <button className={`brand ${!activeTab ? 'on' : ''}`} onClick={() => setActive(null)} title="Home" aria-label="PweDeF home" aria-pressed={!activeTab}>
+            <Wordmark />
+          </button>
+          <div className="tabs">
+            {tabs.map((t) => (
+              <div key={t.id} className={`tab ${t.id === active ? 'on' : ''}`}>
+                <button className="tab-name" onClick={() => setActive(t.id)} title={t.path || t.name} aria-pressed={t.id === active}>
+                  {t.dirty && <span className="dot" role="img" aria-label="Unsaved changes" />}
+                  <span className="tab-label">{t.name}</span>
+                </button>
+                <button
+                  className="tab-x"
+                  onClick={() => closeTab(t.id)}
+                  aria-label={`Close ${t.name}`}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="tab-actions">
+            {activeTab && <>
+              <button className="icon-btn" onClick={() => setNewPdfOpen(true)} title="New PDF (Ctrl+N)" aria-label="New PDF">
+                <Icon name="add" />
               </button>
-            </div>
-          ))}
-          <button className="icon-btn" onClick={() => setNewPdfOpen(true)} title="New PDF (Ctrl+N)" aria-label="New PDF">
-            <Icon name="add" />
-          </button>
-          <button className="icon-btn" onClick={openDialog} title="Open (Ctrl+O)">
-            <Icon name="add" />
-          </button>
-          <button className="icon-btn help-btn" onClick={() => setHelpOpen(true)} title="Help and tour (F1)" aria-label="Help">
-            <Icon name="help" />
-          </button>
+              <button className="icon-btn" onClick={openDialog} title="Open (Ctrl+O)" aria-label="Open PDF">
+                <Icon name="open" />
+              </button>
+            </>}
+            <button className="icon-btn help-btn" onClick={() => setHelpOpen(true)} title="Help and tour (F1)" aria-label="Help">
+              <Icon name="help" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -435,6 +443,8 @@ export default function App() {
             <ErrorBoundary label={t.name}>
               <Editor
                 tab={t}
+                pageClipboard={pageClipboard}
+                setPageClipboard={setPageClipboard}
                 onUpdate={updateTab(t.id)}
                 openNew={openNew}
                 registerSave={(fn) => {
@@ -704,102 +714,95 @@ function Home({
     }
     onAction(a);
   };
-  const DEFAULTS: HubAction[] = ['editText', 'sign', 'merge', 'toWord', 'wordToPdf'];
-  const top = [...Object.keys(uses)].filter((a) => ALL_TOOLS.some((t) => t.a === a)).sort((x, y) => uses[y] - uses[x]).slice(0, 5) as HubAction[];
-  for (const d of DEFAULTS) if (top.length < 5 && !top.includes(d)) top.push(d);
+  const top = ALL_TOOLS.filter((t) => uses[t.a] > 0).sort((a, b) => uses[b.a] - uses[a.a]).slice(0, 5);
   const when = (t: number) => new Date(t).toLocaleString(undefined, { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
   const folder = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
   const size = (n?: number) => (n === undefined ? '-' : n >= 1048576 ? (n / 1048576).toFixed(2) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
   return (
     <div className="home">
-      <div className="home-sheet home-v2">
-        <aside className="home-rail">
-          <h1 className="rail-brand"><BrandName /></h1>
-          <button className="primary big" onClick={() => onAction('open')}>
-            <Icon name="open" size={18} /> Open PDF
-          </button>
-          <button className="rail-btn" onClick={onNew}>
-            <Icon name="add" size={16} /> New PDF
-          </button>
-          <p className="rail-drop">or drop files anywhere on this window. Copied a screenshot? Press Ctrl+V to make it a PDF.</p>
-          <h2 className="rail-title">{Object.keys(uses).length ? 'Your most used' : 'Quick tools'}</h2>
-          {top.map((a) => {
-            const t = ALL_TOOLS.find((x) => x.a === a)!;
-            return (
-              <button key={a} className="rail-btn" onClick={() => go(a)} title={t.desc}>
-                <Icon name={t.icon} size={16} /> {t.title}
-              </button>
-            );
-          })}
-          <div className="rail-foot">
-            <button className="link-btn" onClick={() => window.acro.openDefaultApps()}>Make PweDeF my default PDF app</button>
-            <button
-              className="link-btn"
-              onClick={async () => {
-                const r = await window.acro.checkUpdates();
-                if (r.status !== 'downloading') toast(r.message, r.status === 'error' ? 'error' : r.status === 'latest' ? 'ok' : 'info');
-              }}
-            >
-              Check for updates
-            </button>
-            <button className="link-btn" onClick={onReport}>Report a problem</button>
-            <span className="serial" title="Installed version. It updates itself.">
-              Version <b>{version || '-'}</b>
-            </span>
-          </div>
-        </aside>
-
+      <div className="home-workspace">
         <div className="home-main">
-          <ToolHub onAction={go} caps={caps} />
-
           <section className="recent" aria-label="Recent files">
             <div className="recent-head">
-              <h2>Recent</h2>
-              {recent.length > 0 && (
-                <button className="link-btn" onClick={onClearRecent}>
-                  Clear list
+              <h1>Recent files</h1>
+              <div className="home-actions">
+                <button onClick={onNew}>
+                  <Icon name="add" size={17} /> New PDF
                 </button>
-              )}
+                <button className="primary" onClick={() => onAction('open')}>
+                  <Icon name="open" size={17} /> Open PDF
+                </button>
+              </div>
             </div>
             {recent.length ? (
-              <table className="recent-table">
-                <thead>
-                  <tr>
-                    <th>File name</th>
-                    <th>Last opened</th>
-                    <th>Size</th>
-                    <th aria-label="Remove" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {recent.map((r) => (
-                    <tr key={r.path} className="recent-row" onClick={() => onRecent(r)}>
-                      <td>
-                        <button className="recent-open" onClick={() => onRecent(r)} title={r.path}>
-                          <span className="log-name">{r.name}</span>
-                          <span className="log-folder">{folder(r.path)}</span>
-                        </button>
-                      </td>
-                      <td className="recent-when">{when(r.at)}</td>
-                      <td className="recent-size">{size(r.size)}</td>
-                      <td>
-                        <button className="icon-btn" title="Remove from this list" aria-label={`Remove ${r.name} from the list`} onClick={(e) => {
-                            e.stopPropagation();
-                            onRemoveRecent(r);
-                          }}>
-                          <Icon name="close" size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <>
+                <div className="recent-table-scroll">
+                  <table className="recent-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">File name</th>
+                        <th scope="col" className="recent-when">Last opened</th>
+                        <th scope="col" className="recent-size">Size</th>
+                        <th scope="col" className="recent-actions" aria-label="Remove" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recent.map((r) => (
+                        <tr key={r.path} className="recent-row" onClick={() => onRecent(r)}>
+                          <td>
+                            <button className="recent-open" onClick={(e) => {
+                              e.stopPropagation();
+                              onRecent(r);
+                            }} title={r.path}>
+                              <span className="log-name">{r.name}</span>
+                              <span className="log-folder">{folder(r.path)}</span>
+                            </button>
+                          </td>
+                          <td className="recent-when">{when(r.at)}</td>
+                          <td className="recent-size">{size(r.size)}</td>
+                          <td className="recent-actions">
+                            <button className="icon-btn" title="Remove from this list" aria-label={`Remove ${r.name} from the list`} onClick={(e) => {
+                                e.stopPropagation();
+                                onRemoveRecent(r);
+                              }}>
+                              <Icon name="close" size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="recent-history-actions">
+                  <button className="link-btn" onClick={onClearRecent}>Clear recent history</button>
+                </div>
+              </>
             ) : (
               <p className="empty-line">PDFs you open are listed here so you can reopen them in one click.</p>
             )}
           </section>
+          <section className="home-tools" aria-labelledby="home-tools-heading">
+            <h2 id="home-tools-heading">Tools</h2>
+            <ToolHub onAction={go} caps={caps} priorityActions={top.map((t) => t.a)} />
+          </section>
         </div>
       </div>
+      <footer className="home-footer">
+        <div className="home-footer-content">
+          <button className="link-btn" onClick={() => window.acro.openDefaultApps()}>Set as default PDF app</button>
+          <button
+            className="link-btn"
+            onClick={async () => {
+              const r = await window.acro.checkUpdates();
+              if (r.status !== 'downloading') toast(r.message, r.status === 'error' ? 'error' : r.status === 'latest' ? 'ok' : 'info');
+            }}
+          >
+            Check for updates
+          </button>
+          <button className="link-btn" onClick={onReport}>Report a problem</button>
+          <span className="home-version">Version {version || '—'}</span>
+        </div>
+      </footer>
     </div>
   );
 }
