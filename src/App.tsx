@@ -17,8 +17,9 @@ import { EDITOR_TOUR, HOME_TOUR } from './help/tours';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToolHub, type HubAction } from './components/ToolHub';
 import { Modal } from './components/Modal';
-import { BrandName, Wordmark } from './components/Logo';
+import { BrandName, SnailLoader, SnailMark, Wordmark } from './components/Logo';
 import { Icon } from './components/Icon';
+import mascot from './mascot.png';
 import { onToast, toast, errText, type ToastMsg } from './lib/toast';
 import { uid } from './lib/util';
 import { IMAGE_FILTERS, imagesFilesToPdf } from './lib/convert';
@@ -389,7 +390,7 @@ export default function App() {
 
   return (
     <div
-      className="app"
+      className={`app${dragging ? " dragging" : ""}`}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -633,7 +634,7 @@ export default function App() {
       {working && (
         <div className="busy">
           <div className="busy-card">
-            <div className="spinner" />
+            <SnailLoader />
             <div>{working}</div>
           </div>
         </div>
@@ -641,7 +642,8 @@ export default function App() {
       <div className="toasts" role="status">
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.kind}`}>
-            {t.text}
+            {t.kind === 'ok' && <SnailMark />}
+            <span>{t.text}</span>
           </div>
         ))}
       </div>
@@ -670,6 +672,12 @@ function UrlDialog({ onClose, onRun }: { onClose: () => void; onRun: (url: strin
       </label>
     </Modal>
   );
+}
+
+/** "Good morning" and so on, from the computer's clock. */
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
 function Home({
@@ -719,76 +727,22 @@ function Home({
   const folder = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
   const size = (n?: number) => (n === undefined ? '-' : n >= 1048576 ? (n / 1048576).toFixed(2) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
   return (
-    <div className="home">
-      <div className="home-workspace">
-        <div className="home-main">
-          <section className="recent" aria-label="Recent files">
-            <div className="recent-head">
-              <h1>Recent files</h1>
-              <div className="home-actions">
-                <button onClick={onNew}>
-                  <Icon name="add" size={17} /> New PDF
-                </button>
-                <button className="primary" onClick={() => onAction('open')}>
-                  <Icon name="open" size={17} /> Open PDF
-                </button>
-              </div>
-            </div>
-            {recent.length ? (
-              <>
-                <div className="recent-table-scroll">
-                  <table className="recent-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">File name</th>
-                        <th scope="col" className="recent-when">Last opened</th>
-                        <th scope="col" className="recent-size">Size</th>
-                        <th scope="col" className="recent-actions" aria-label="Remove" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {recent.map((r) => (
-                        <tr key={r.path} className="recent-row" onClick={() => onRecent(r)}>
-                          <td>
-                            <button className="recent-open" onClick={(e) => {
-                              e.stopPropagation();
-                              onRecent(r);
-                            }} title={r.path}>
-                              <span className="log-name">{r.name}</span>
-                              <span className="log-folder">{folder(r.path)}</span>
-                            </button>
-                          </td>
-                          <td className="recent-when">{when(r.at)}</td>
-                          <td className="recent-size">{size(r.size)}</td>
-                          <td className="recent-actions">
-                            <button className="icon-btn" title="Remove from this list" aria-label={`Remove ${r.name} from the list`} onClick={(e) => {
-                                e.stopPropagation();
-                                onRemoveRecent(r);
-                              }}>
-                              <Icon name="close" size={14} />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="recent-history-actions">
-                  <button className="link-btn" onClick={onClearRecent}>Clear recent history</button>
-                </div>
-              </>
-            ) : (
-              <p className="empty-line">PDFs you open are listed here so you can reopen them in one click.</p>
-            )}
-          </section>
-          <section className="home-tools" aria-labelledby="home-tools-heading">
-            <h2 id="home-tools-heading">Tools</h2>
-            <ToolHub onAction={go} caps={caps} priorityActions={top.map((t) => t.a)} />
-          </section>
+    <div className="home home-split">
+      <aside className="home-side">
+        <div className="home-drop">
+          <img className="home-mascot" src={mascot} alt="" />
+          <p className="home-drop-text">Drop a PDF here</p>
+          <div className="home-actions">
+            <button className="primary home-open" onClick={() => onAction('open')}>
+              <Icon name="open" size={18} /> Open PDF
+            </button>
+          </div>
         </div>
-      </div>
-      <footer className="home-footer">
-        <div className="home-footer-content">
+        <button className="home-new" onClick={onNew}>
+          <Icon name="add" size={17} /> New PDF
+        </button>
+        <p className="home-hint">Tip: press Ctrl+V to turn a screenshot into a PDF.</p>
+        <div className="home-side-links">
           <button className="link-btn" onClick={() => window.acro.openDefaultApps()}>Set as default PDF app</button>
           <button
             className="link-btn"
@@ -800,9 +754,66 @@ function Home({
             Check for updates
           </button>
           <button className="link-btn" onClick={onReport}>Report a problem</button>
-          <span className="home-version">Version {version || '—'}</span>
+          <span className="home-version">Version {version || '-'}</span>
         </div>
-      </footer>
+      </aside>
+      <div className="home-content">
+        <header className="home-greet">
+          <h1>{greeting()}</h1>
+          <p>{recent.length ? 'Pick up where you left off, or choose a tool.' : 'Open a PDF to get started, or choose a tool below.'}</p>
+        </header>
+        <section className="home-tools" aria-labelledby="home-tools-heading">
+          <h2 id="home-tools-heading">Tools</h2>
+          <ToolHub onAction={go} caps={caps} priorityActions={top.map((t) => t.a)} />
+        </section>
+        <section className="recent" aria-labelledby="recent-heading">
+          <div className="recent-head">
+            <h2 id="recent-heading">Recent files</h2>
+            {recent.length > 0 && <button className="link-btn" onClick={onClearRecent}>Clear list</button>}
+          </div>
+          {recent.length ? (
+            <div className="recent-table-scroll">
+              <table className="recent-table">
+                <thead>
+                  <tr>
+                    <th scope="col">File name</th>
+                    <th scope="col" className="recent-when">Last opened</th>
+                    <th scope="col" className="recent-size">Size</th>
+                    <th scope="col" className="recent-actions" aria-label="Remove" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {recent.map((r) => (
+                    <tr key={r.path} className="recent-row" onClick={() => onRecent(r)}>
+                      <td>
+                        <button className="recent-open" onClick={(e) => {
+                          e.stopPropagation();
+                          onRecent(r);
+                        }} title={r.path}>
+                          <span className="log-name">{r.name}</span>
+                          <span className="log-folder">{folder(r.path)}</span>
+                        </button>
+                      </td>
+                      <td className="recent-when">{when(r.at)}</td>
+                      <td className="recent-size">{size(r.size)}</td>
+                      <td className="recent-actions">
+                        <button className="icon-btn" title="Remove from this list" aria-label={`Remove ${r.name} from the list`} onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveRecent(r);
+                          }}>
+                          <Icon name="close" size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="empty-line recent-empty">Nothing here yet. Your recent files will slowly crawl in as you open them.</p>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

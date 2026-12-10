@@ -6,7 +6,11 @@ const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 
 // Keep existing settings and recent files across the product rename.
-app.setPath('userData', path.join(app.getPath('appData'), 'Acrobatics'));
+// An automated check (PWEDEF_TEST, dev copy only) that passes its own --user-data-dir keeps it,
+// so test runs never touch the real settings and recent files.
+if (!(process.env.PWEDEF_TEST && !app.isPackaged && app.commandLine.hasSwitch('user-data-dir'))) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'Acrobatics'));
+}
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 const DIST = path.join(__dirname, '..', 'dist');

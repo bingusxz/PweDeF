@@ -16,7 +16,7 @@ interface Tool {
   /** shown with a NEW stamp until people know where to find it */
 }
 
-/** Each section is printed on its own copy stock, like a carbonless form set. */
+/** Tools grouped by job. */
 const SECTIONS: { title: string; stock: 'white' | 'yellow' | 'blue' | 'pink' | 'green'; tools: Tool[] }[] = [
   {
     title: 'Edit & sign',
@@ -95,128 +95,60 @@ export const ALL_TOOLS: Tool[] = SECTIONS.flatMap((s) => s.tools);
 /** The jobs people come for most. */
 const POPULAR: HubAction[] = ['editText', 'sign', 'toWord', 'wordToPdf', 'merge', 'split', 'compress', 'formDesigner'];
 
-type TabId = 'popular' | 'toPdf' | 'fromPdf' | 'mergeSplit' | 'all';
-const TABS: { id: TabId; label: string }[] = [
-  { id: 'popular', label: 'Quick tools' },
-  { id: 'toPdf', label: 'Convert to PDF' },
-  { id: 'fromPdf', label: 'Convert from PDF' },
-  { id: 'mergeSplit', label: 'Merge and split' },
-  { id: 'all', label: 'All tools' },
+type Cat = 'popular' | 'edit' | 'organize' | 'toPdf' | 'fromPdf' | 'finish';
+const CATS: { id: Cat; label: string; sections?: string[] }[] = [
+  { id: 'popular', label: 'Popular' },
+  { id: 'edit', label: 'Edit & sign', sections: ['Edit & sign', 'Label & mark'] },
+  { id: 'organize', label: 'Organize', sections: ['Organize'] },
+  { id: 'toPdf', label: 'Convert to PDF', sections: ['Convert to PDF'] },
+  { id: 'fromPdf', label: 'Convert from PDF', sections: ['Convert from PDF'] },
+  { id: 'finish', label: 'Finish & batch', sections: ['Finish & batch'] },
 ];
-const MERGE_SPLIT: HubAction[] = ['merge', 'split', 'pages', 'crop', 'sheets', 'compare'];
+const CAT_KEY = 'acro.hubCat';
 
-/** Left: working on a PDF. Right: converting into and out of PDF. */
-const COLUMNS = [
-  ['Edit & sign', 'Label & mark'],
-  ['Organize', 'Finish & batch'],
-  ['Convert to PDF', 'Convert from PDF'],
-];
-
-const TAB_KEY = 'acro.hubTab';
-const loadTab = (): TabId => {
-  try {
-    const t = localStorage.getItem(TAB_KEY) as TabId | null;
-    if (t && TABS.some((x) => x.id === t)) return t;
-  } catch {
-    /* ignore */
-  }
-  return 'popular';
-};
-
+/** The home screen's tools: a row of categories and a short grid of cards, never the whole list at once. */
 export function ToolHub({ onAction, caps, priorityActions }: {
   onAction: (a: HubAction) => void;
   caps: { office: boolean; libreoffice: boolean } | null;
   priorityActions: HubAction[];
 }) {
-  const [tab, setTab] = useState<TabId>(loadTab);
-  const pick = (ids: HubAction[]) => ids.map((a) => ALL_TOOLS.find((t) => t.a === a)!).filter(Boolean);
-  const byTitle = (title: string) => SECTIONS.find((s) => s.title === title)?.tools ?? [];
-  const officeMissing = caps && !caps.office && !caps.libreoffice;
-  const choose = (t: TabId) => {
-    setTab(t);
+  const [cat, setCat] = useState<Cat>(() => {
+    const c = localStorage.getItem(CAT_KEY) as Cat | null;
+    return CATS.some((x) => x.id === c) ? c! : 'popular';
+  });
+  const choose = (c: Cat) => {
+    setCat(c);
     try {
-      localStorage.setItem(TAB_KEY, t);
+      localStorage.setItem(CAT_KEY, c);
     } catch {
       /* ignore */
     }
   };
-  const popular = [...new Set([...priorityActions, ...POPULAR])].slice(0, POPULAR.length);
-  const tiles: Tool[] = tab === 'popular' ? pick(popular) : tab === 'toPdf' ? byTitle('Convert to PDF') : tab === 'fromPdf' ? byTitle('Convert from PDF') : tab === 'mergeSplit' ? pick(MERGE_SPLIT) : [];
-
+  const officeMissing = caps && !caps.office && !caps.libreoffice;
+  const current = CATS.find((c) => c.id === cat)!;
+  const tools: Tool[] =
+    cat === 'popular'
+      ? [...new Set([...priorityActions, ...POPULAR])].slice(0, POPULAR.length).map((a) => ALL_TOOLS.find((t) => t.a === a)!).filter(Boolean)
+      : SECTIONS.filter((s) => current.sections!.includes(s.title)).flatMap((s) => s.tools);
   return (
-    <div className="hub">
-      <div className="hub-tabs" role="tablist" aria-label="Tool categories" aria-orientation="vertical">
-        {TABS.map((t, i) => (
-          <button
-            key={t.id}
-            id={`tool-category-${t.id}`}
-            role="tab"
-            aria-controls="tool-commands"
-            aria-selected={tab === t.id}
-            tabIndex={tab === t.id ? 0 : -1}
-            className={tab === t.id ? 'on' : ''}
-            onClick={() => choose(t.id)}
-            onKeyDown={(e) => {
-              let next = i;
-              switch (e.key) {
-                case 'ArrowDown': next = (i + 1) % TABS.length; break;
-                case 'ArrowUp': next = (i + TABS.length - 1) % TABS.length; break;
-                case 'Home': next = 0; break;
-                case 'End': next = TABS.length - 1; break;
-                default: return;
-              }
-              e.preventDefault();
-              const target = TABS[next];
-              choose(target.id);
-              document.getElementById(`tool-category-${target.id}`)?.focus();
-            }}
-          >
-            {t.label}
+    <div className="tool-hub">
+      <div className="th-cats" role="tablist" aria-label="Tool categories">
+        {CATS.map((c) => (
+          <button key={c.id} role="tab" aria-selected={c.id === cat} className={`th-cat ${c.id === cat ? 'on' : ''}`} onClick={() => choose(c.id)}>
+            {c.label}
           </button>
         ))}
       </div>
-
-      <div className="hub-commands" id="tool-commands" role="tabpanel" aria-labelledby={`tool-category-${tab}`}>
-        {tab !== 'all' ? (
-          <div className="hub-panel tiles">
-            {tiles.map((t) => (
-              <button key={t.a} className="tile" onClick={() => onAction(t.a)}>
-                <Icon name={t.icon} size={20} className="tile-icon" />
-                <span className="tile-text">
-                  <span className="tile-name">{t.title}</span>
-                  <span className="tile-desc">{t.desc}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="hub-panel form-set">
-            {COLUMNS.map((col, ci) => (
-              <div className="form-col" key={ci}>
-                {SECTIONS.filter((s) => col.includes(s.title)).map((s) => (
-                  <section key={s.title} className={`form-section stock-${s.stock}`}>
-                    <h3 className="form-section-title">{s.title}</h3>
-                    <ul className="form-lines">
-                      {s.tools.map((t) => (
-                        <li key={t.a}>
-                          <button className="form-line" title={t.desc} onClick={() => onAction(t.a)}>
-                            <Icon name={t.icon} size={18} className="form-line-icon" />
-                            <span className="form-line-name">{t.title}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {officeMissing && (tab === 'toPdf' || tab === 'all') && (
-          <p className="note-line">Word, Excel and PowerPoint to PDF need Microsoft Office or the free LibreOffice on this PC.</p>
-        )}
+      <div className="th-grid" role="tabpanel" aria-label={current.label}>
+        {tools.map((t) => (
+          <button key={t.a} className="th-card" onClick={() => onAction(t.a)}>
+            <Icon name={t.icon} size={22} className="th-icon" />
+            <span className="th-name">{t.title}</span>
+            <span className="th-desc">{t.desc}</span>
+          </button>
+        ))}
       </div>
+      {officeMissing && cat === 'toPdf' && <p className="th-note">Word, Excel and PowerPoint need Microsoft Office or the free LibreOffice on this PC.</p>}
     </div>
   );
 }

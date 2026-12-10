@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { BrandName } from './Logo';
+import mark from '../mascot.png';
+import { Icon } from './Icon';
 import { AUTHOR, TERMS, TERMS_VERSION } from '../help/terms';
 
 const KEY = 'acro.terms';
@@ -13,9 +13,16 @@ export const termsAccepted = () => {
   }
 };
 
-/** First-run screen: read and accept the terms. It cannot be dismissed; Decline closes the app. */
+/** The four things everyone should know, before the full text. */
+const POINTS = [
+  { title: 'Free to use', text: 'For your own work, on documents you are allowed to handle.' },
+  { title: 'Your files stay here', text: 'Documents are edited on this computer and never uploaded.' },
+  { title: 'Check before you send', text: 'Look over OCR, conversions and redactions before sharing.' },
+  { title: 'Keep your originals', text: 'Save a copy of important files before you change them.' },
+];
+
+/** First-run screen: the short version up front, the full terms one click away. It cannot be dismissed; Decline closes the app. */
 export function TermsGate({ onAccept }: { onAccept: () => void }) {
-  const [ok, setOk] = useState(false);
   const accept = () => {
     try {
       localStorage.setItem(KEY, TERMS_VERSION);
@@ -25,33 +32,48 @@ export function TermsGate({ onAccept }: { onAccept: () => void }) {
     onAccept();
   };
   return (
-    <div className="terms-gate" role="dialog" aria-modal="true" aria-label="Terms of use">
+    <div className="terms-gate" role="dialog" aria-modal="true" aria-labelledby="terms-title">
       <div className="terms-card">
         <header>
-          <h2>Welcome to <BrandName /></h2>
-          <p>Please read and accept the terms of use. It takes a minute.</p>
-          <small className="terms-by">Created by {AUTHOR} · free to use</small>
+          <img className="terms-mark" src={mark} alt="" />
+          <h2 id="terms-title">Welcome to PweDeF</h2>
+          <p>A free PDF editor by {AUTHOR}. Here is the short version of the terms.</p>
         </header>
-        <div className="terms-scroll" tabIndex={0}>
-          {TERMS.map((s) => (
-            <section key={s.title} className="terms-sec">
-              <h4>{s.title}</h4>
-              {s.body.map((p, i) => (
-                <p key={i}>{p}</p>
-              ))}
-            </section>
+        <ul className="terms-points">
+          {POINTS.map((p) => (
+            <li key={p.title}>
+              <div>
+                <b>{p.title}</b>
+                <span>{p.text}</span>
+              </div>
+            </li>
           ))}
-          <p className="muted">Terms version {TERMS_VERSION}. You can read them again any time under Help.</p>
-        </div>
+        </ul>
+        <details className="terms-full">
+          <summary>
+            <span>Read the full terms of use</span>
+            <Icon name="chevD" size={14} className="terms-chev" />
+          </summary>
+          <div className="terms-scroll" tabIndex={0}>
+            {TERMS.map((s) => (
+              <section key={s.title} className="terms-sec">
+                <h4>{s.title}</h4>
+                {s.body.map((p, i) => (
+                  <p key={i}>{p}</p>
+                ))}
+              </section>
+            ))}
+            <p className="muted">Terms version {TERMS_VERSION}. You can read them again any time under Help.</p>
+          </div>
+        </details>
         <footer>
-          <label className="check">
-            <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> I have read and accept the terms of use
-          </label>
-          <span className="tb-spacer" />
-          <button onClick={() => window.acro.confirmClose()}>Decline and close</button>
-          <button className="primary" disabled={!ok} onClick={accept}>
-            I accept
-          </button>
+          <p className="terms-note">Clicking Agree and start accepts the terms.</p>
+          <div className="terms-actions">
+            <button className="terms-decline" onClick={() => window.acro.confirmClose()}>Decline</button>
+            <button className="primary" onClick={accept} autoFocus>
+              Agree and start
+            </button>
+          </div>
         </footer>
       </div>
     </div>

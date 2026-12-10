@@ -3,6 +3,16 @@ export type Release = { version: string; title: string; items: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: '1.3.0',
+    title: 'Every tool now has a name',
+    items: [
+      'A new toolbar with tabs: Home, Comment, Edit, Form, Page, Protect, Convert and Tools. Every button shows its name, so there is nothing to guess.',
+      'The bar at the bottom moves between pages (first, previous, next, last) and has a zoom slider.',
+      'A new home screen: open or drop a PDF on the left, tools and your recent files on the right.',
+      'Help has a search box, a page on where to find each tool, and shortcut keys you can see at a glance.',
+    ],
+  },
+  {
     version: '1.2.10',
     title: 'A new look and easier PDF editing',
     items: [

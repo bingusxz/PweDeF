@@ -1,6 +1,6 @@
 // Terms of Use shown on first run and in Help. Plain-language draft for a personal project.
 // Change TERMS_VERSION whenever the text changes, and everyone is asked to accept again.
-export const TERMS_VERSION = '2026-11c';
+export const TERMS_VERSION = '2026-12a';
 export const AUTHOR = 'Dean';
 export const PROJECT_URL = 'https://github.com/bingusxz/PweDeF';
 
@@ -14,7 +14,7 @@ export const TERMS: TermsSection[] = [
     title: '1. What PweDeF is',
     body: [
       `PweDeF is a free PDF tool created by ${AUTHOR} as a personal project. It lets you edit, sign, convert, combine and organize PDF files on your own computer.`,
-      'By clicking "I accept" you agree to these terms. If you do not agree, click "Decline" and the app will close.',
+      'By clicking "Agree and start" you agree to these terms. If you do not agree, click "Decline" and the app will close.',
     ],
   },
   {

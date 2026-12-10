@@ -8,6 +8,8 @@ import { Thumbnails, type PageActions } from './Thumbnails';
 import { SignatureDialog } from './SignatureDialog';
 import { ToolDialog, resolveNumbers, resolveWatermark, type CertSignRequest, type ToolKind, type ToolHandlers } from './ToolDialogs';
 import { Icon } from './Icon';
+import { SnailLoader } from './Logo';
+import { Ribbon, type RibbonItem } from './Ribbon';
 import { bake } from '../lib/bake';
 import { applyRedactions } from '../lib/redact';
 import { optimize, type OptimizeReport } from '../lib/optimize';
@@ -69,19 +71,6 @@ const TOOL_GROUPS: { tool: Tool; icon: string; label: string; key?: string }[][]
   [{ tool: 'field', icon: 'form', label: 'Form designer (F): add fillable fields: text, check box, radio, dropdown, signature', key: 'f' }],
 ];
 
-/** Toolbar groups (by position in TOOL_GROUPS) that fold into the "More" menu on narrow windows: markup, shapes, form field. */
-const OVERFLOW_GROUPS = [2, 3, 5];
-
-/** The tools people look for by name get a visible label, not just an icon. */
-const SHORT: Partial<Record<Tool, string>> = {
-  editText: 'Edit text',
-  move: 'Move',
-  text: 'Add text',
-  highlight: 'Highlight',
-  mark: 'Check',
-  field: 'Form field',
-};
-
 const COLORS = ['#111111', '#c62828', '#1d5fbf', '#1f8a3b', '#d97706', '#6b3fbf', '#ffffff'];
 const HL_COLORS = ['#ffe14d', '#7ee08a', '#7cc7ff', '#ff9ccf', '#ffb35c'];
 
@@ -109,15 +98,7 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
     fieldKind: 'text',
   });
   const [fonts, setFonts] = useState<string[]>([]);
-  // narrow windows: the markup, shape and form tools move into a "More" menu so the toolbar stays on one line
-  const [compact, setCompact] = useState(() => window.innerWidth < 1180);
-  const [moreMenu, setMoreMenu] = useState(false);
   const [saveMenu, setSaveMenu] = useState(false);
-  useEffect(() => {
-    const f = () => setCompact(window.innerWidth < 1180);
-    window.addEventListener('resize', f);
-    return () => window.removeEventListener('resize', f);
-  }, []);
   useEffect(() => {
     window.acro.listFonts().then(setFonts).catch(() => {});
   }, []);
@@ -129,8 +110,6 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
   const [picked, setPicked] = useState<{ dataUrl: string; w: number; h: number; page: number; x: number; y: number } | null>(null);
   const [sigDialog, setSigDialog] = useState<null | { tab?: 'stamp'; field?: { page: number; rect: Rect } }>(null);
   const [toolDialog, setToolDialog] = useState<ToolKind | null>(null);
-  const [toolsMenu, setToolsMenu] = useState(false);
-  const [menuLeft, setMenuLeft] = useState(false);
   const [pdfaDone, setPdfaDone] = useState<{ report: PdfaReport; saved: string } | null>(null);
   const [busy, setBusy] = useState<{ msg: string; frac?: number } | null>(null);
   const [query, setQuery] = useState('');
@@ -1185,6 +1164,25 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
   const pendingCount = realEdits(tab.annots).length + Object.keys(tab.form).length;
   const redactCount = tab.annots.filter((a) => a.type === 'redact').length;
 
+  /** a drawing/editing tool as a ribbon button; the hover text keeps the shortcut key */
+  const T = (t: Tool, icon: string, label: string, title?: string): RibbonItem => ({
+    icon,
+    label,
+    title: title || TOOL_GROUPS.flat().find((x) => x.tool === t)?.label || label,
+    on: tool === t,
+    onClick: () => setTool(t),
+  });
+  /** single page or two pages side by side, keeping the page you are on in view */
+  const setView = (two: boolean) => {
+    const keep = current;
+    setBook(two);
+    fitWidth(two);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = pageEls.current[keep];
+      if (el && viewerRef.current) viewerRef.current.scrollTop = el.offsetTop - 16;
+    }));
+  };
+
   if (loadError)
     return (
       <div className="empty-state">
@@ -1197,190 +1195,196 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
   return (
     <EditorCtx.Provider value={api}>
       <div className="editor">
-        {/* ---------- toolbar ---------- */}
-        <div className="toolbar">
-          <div className="tb-group rel">
-            <button className="icon-btn" title="Save (Ctrl+S)" onClick={() => save(false)}>
-              <Icon name="save" />
-            </button>
-            <button className="icon-btn save-as-btn" title="Save as… PDF, Word, Excel, PowerPoint, images or text" aria-label="Save as" aria-expanded={saveMenu} onClick={() => setSaveMenu((v) => !v)}>
-              <Icon name="chevD" size={14} />
-            </button>
-            {saveMenu && (
-              <div className="menu more-menu" onMouseLeave={() => setSaveMenu(false)} onClick={() => setSaveMenu(false)}>
-                <div className="menu-head">Save as</div>
-                <button onClick={() => save(true)}><Icon name="save" /> PDF (a copy)</button>
-                <button onClick={() => printRef.current()}><Icon name="print" /> Print (Ctrl+P)</button>
-                <button onClick={() => setToolDialog('toWord')}><Icon name="word" /> Word document (.docx)</button>
-                <button onClick={() => exportOffice('excel')}><Icon name="excel" /> Excel workbook (.xlsx)</button>
-                <button onClick={() => setToolDialog('toPpt')}><Icon name="ppt" /> PowerPoint (.pptx)</button>
-                <button onClick={() => setToolDialog('exportImages')}><Icon name="image" /> Images (JPG or PNG)</button>
-                <button onClick={quickActions.exportText}><Icon name="txt" /> Plain text (.txt)</button>
-              </div>
-            )}
-            <button className="icon-btn" title="Print (Ctrl+P)" aria-label="Print" onClick={() => printRef.current()}>
-              <Icon name="print" />
-            </button>
-            <button className="icon-btn" title="Undo (Ctrl+Z)" disabled={!tab.past.length} onClick={undo}>
-              <Icon name="undo" />
-            </button>
-            <button className="icon-btn" title="Redo (Ctrl+Y)" disabled={!tab.future.length} onClick={redo}>
-              <Icon name="redo" />
-            </button>
-          </div>
-          {TOOL_GROUPS.map((g, gi) => (
-            compact && OVERFLOW_GROUPS.includes(gi) ? null : (
-            <div className="tb-group" key={gi}>
-              {g.map((t) => (
-                <button
-                  key={t.tool}
-                  className={`icon-btn ${SHORT[t.tool] ? 'labeled' : ''} ${tool === t.tool ? 'on' : ''}`}
-                  title={t.label}
-                  aria-label={t.label}
-                  aria-pressed={tool === t.tool}
-                  onClick={() => setTool(t.tool)}
-                >
-                  <Icon name={t.icon} />
-                  {SHORT[t.tool] && <span>{SHORT[t.tool]}</span>}
-                </button>
-              ))}
-            </div>
-            )
-          ))}
-          {compact && (
-            <div className="tb-group rel">
-              <button
-                className={`icon-btn ${OVERFLOW_GROUPS.some((gi) => TOOL_GROUPS[gi].some((t) => t.tool === tool)) ? 'on' : ''}`}
-                title="More tools: highlight, draw, shapes, notes, form fields"
-                aria-label="More tools"
-                aria-expanded={moreMenu}
-                onClick={() => setMoreMenu((v) => !v)}
-              >
-                <Icon name="more" />
+        {/* ---------- ribbon: tabs of labelled tools ---------- */}
+        <Ribbon
+          quick={
+            <>
+              <button className="icon-btn" title="Save (Ctrl+S)" aria-label="Save" onClick={() => save(false)}>
+                <Icon name="save" />
               </button>
-              {moreMenu && (
-                <div className="menu more-menu" onMouseLeave={() => setMoreMenu(false)}>
-                  {OVERFLOW_GROUPS.flatMap((gi) => TOOL_GROUPS[gi]).map((t) => (
-                    <button
-                      key={t.tool}
-                      className={tool === t.tool ? 'on' : ''}
-                      onClick={() => {
-                        setTool(t.tool);
-                        setMoreMenu(false);
-                      }}
-                    >
-                      <Icon name={t.icon} /> {t.label.replace(/\s*[(:].*$/, '')}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-          <div className="tb-group">
-            <button className="tb-btn accent" title="Fill & sign" onClick={() => setSigDialog({})}>
-              <Icon name="sign" /> Sign
-            </button>
-            <button className={`icon-btn ${tool === 'pickup' ? 'on' : ''}`} title="Pick up a picture from the page (like a signature): save it for reuse or copy it" aria-pressed={tool === 'pickup'} onClick={() => setTool('pickup')}>
-              <Icon name="extract" />
-            </button>
-            <button className="icon-btn" title="Insert image" onClick={() => imageInput.current?.click()}>
-              <Icon name="image" />
-            </button>
-            <input
-              ref={imageInput}
-              type="file"
-              accept="image/*"
-              hidden
-              onChange={(e) => {
-                onImageFile(e.target.files?.[0]);
-                e.target.value = '';
-              }}
-            />
-            <button className="icon-btn" title="Stamps" onClick={() => setSigDialog({ tab: 'stamp' })}>
-              <Icon name="stamp" />
-            </button>
-            <button className="icon-btn" title="Watermark" onClick={() => setToolDialog('watermark')}>
-              <Icon name="water" />
-            </button>
-          </div>
-          <div className="tb-spacer" />
-          <div className="tb-group">
-            <button className="icon-btn" title="Zoom out (Ctrl -)" onClick={() => zoomTo(zoom / 1.2)}>
-              <Icon name="zoomOut" />
-            </button>
-            <button className="zoom-label" title="Fit width (Ctrl 0). Click again for fit page" onClick={() => (Math.abs(zoom - 1) < 0.01 ? fitWidth() : fitPage())}>
-              {Math.round(zoom * 100)}%
-            </button>
-            <button className="icon-btn" title="Zoom in (Ctrl +)" onClick={() => zoomTo(zoom * 1.2)}>
-              <Icon name="zoomIn" />
-            </button>
-            <button className="icon-btn" title="Fit width" onClick={() => fitWidth()}>
-              <Icon name="fit" />
-            </button>
-          </div>
-          <div className="tb-group">
-            <input
-              className="page-input"
-              value={current + 1}
-              onChange={(e) => {
-                const n = parseInt(e.target.value, 10);
-                if (n >= 1 && n <= (pdf?.numPages || 0)) scrollTo(n - 1);
-              }}
-            />
-            <span className="muted">/ {pdf?.numPages || '…'}</span>
-          </div>
-          <div className="tb-group rel">
-            <button
-              className={`tb-btn ${toolsMenu ? 'on' : ''}`}
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                setMenuLeft(r.left + r.width / 2 < window.innerWidth / 2); // open toward the middle of the window so it never runs off an edge
-                setToolsMenu((v) => !v);
-              }}
-            >
-              <Icon name="tools" /> <span className="tb-label">All tools</span> <Icon name="chevD" size={14} />
-            </button>
-            {toolsMenu && (
-              <div className={`menu ${menuLeft ? 'menu-left' : ''}`} onMouseLeave={() => setToolsMenu(false)} onClick={() => setToolsMenu(false)}>
-                <div className="menu-head">Organize</div>
-                <button onClick={quickActions.combine}><Icon name="merge" /> Combine (append PDFs)</button>
-                <button onClick={() => setToolDialog('split')}><Icon name="split" /> Split</button>
-                <button onClick={() => setPanel('pages')}><Icon name="pages" /> Organize pages</button>
-                <div className="menu-head">Forms</div>
-                <button onClick={() => setTool('field')}><Icon name="form" /> Form designer: add fields</button>
-                <button onClick={() => run('Making the fields fillable…', async (b) => b)}><Icon name="check" /> Test the form (apply fields)</button>
-                <button onClick={quickActions.flatten}><Icon name="form" /> Flatten forms & markup</button>
-                <div className="menu-head">Sign & protect</div>
-                <button onClick={() => setToolDialog('protect')}><Icon name="lock" /> Protect with a password</button>
-                <button onClick={() => setToolDialog('certSign')}><Icon name="sign" /> Sign with a certificate</button>
-                <button onClick={() => setToolDialog('sigCheck')}><Icon name="check" /> Check signatures</button>
-                <button onClick={() => setTool('redact')}><Icon name="redact" /> Redact</button>
-                <div className="menu-head">Page layout</div>
-                <button onClick={() => setToolDialog('watermark')}><Icon name="water" /> Watermark</button>
-                <button onClick={() => setToolDialog('numbers')}><Icon name="hash" /> Page numbers / Bates</button>
-                <button onClick={() => setToolDialog('headers')}><Icon name="hash" /> Headers and footers</button>
-                <button onClick={() => setToolDialog('crop')}><Icon name="fit" /> Crop pages</button>
-                <button onClick={() => setToolDialog('sheets')}><Icon name="copy" /> Pages per sheet / booklet</button>
-                <div className="menu-head">Archive & compare</div>
-                <button onClick={() => setToolDialog('compare')}><Icon name="copy" /> Compare with another PDF</button>
-                <button onClick={() => setToolDialog('pdfa')}><Icon name="fileCheck" /> Save as PDF/A</button>
-                <button onClick={quickActions.compress}><Icon name="compress" /> Optimize file size</button>
-                <div className="menu-head">Convert</div>
-                <button onClick={() => setToolDialog('toWord')}><Icon name="word" /> Export to Word</button>
-                <button onClick={() => exportOffice('excel')}><Icon name="excel" /> Export to Excel</button>
-                <button onClick={() => setToolDialog('toPpt')}><Icon name="ppt" /> Export to PowerPoint</button>
-                <div className="menu-head">Scan & export</div>
-                <button onClick={() => setToolDialog('ocr')}><Icon name="ocr" /> Recognize text (OCR)</button>
-                <button onClick={() => setToolDialog('exportImages')}><Icon name="image" /> Export as images</button>
-                <button onClick={quickActions.exportText}><Icon name="file" /> Export as text</button>
-                <button onClick={quickActions.saveCopyFlattened}><Icon name="download" /> Save flattened copy</button>
-                <div className="menu-head">Document</div>
-                <button onClick={() => setToolDialog('properties')}><Icon name="info" /> Properties</button>
-                <button onClick={() => save(true)}><Icon name="save" /> Save as</button>
+              <div className="rel">
+                <button className="icon-btn save-as-btn" title="Save as… PDF, Word, Excel, PowerPoint, images or text" aria-label="Save as" aria-expanded={saveMenu} onClick={() => setSaveMenu((v) => !v)}>
+                  <Icon name="chevD" size={14} />
+                </button>
+                {saveMenu && (
+                  <div className="menu more-menu menu-left" onMouseLeave={() => setSaveMenu(false)} onClick={() => setSaveMenu(false)}>
+                    <div className="menu-head">Save as</div>
+                    <button onClick={() => save(true)}><Icon name="save" /> PDF (a copy)</button>
+                    <button onClick={() => printRef.current()}><Icon name="print" /> Print (Ctrl+P)</button>
+                    <button onClick={() => setToolDialog('toWord')}><Icon name="word" /> Word document (.docx)</button>
+                    <button onClick={() => exportOffice('excel')}><Icon name="excel" /> Excel workbook (.xlsx)</button>
+                    <button onClick={() => setToolDialog('toPpt')}><Icon name="ppt" /> PowerPoint (.pptx)</button>
+                    <button onClick={() => setToolDialog('exportImages')}><Icon name="image" /> Images (JPG or PNG)</button>
+                    <button onClick={quickActions.exportText}><Icon name="txt" /> Plain text (.txt)</button>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </div>
+              <button className="icon-btn" title="Print (Ctrl+P)" aria-label="Print" onClick={() => printRef.current()}>
+                <Icon name="print" />
+              </button>
+              <button className="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!tab.past.length} onClick={undo}>
+                <Icon name="undo" />
+              </button>
+              <button className="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={!tab.future.length} onClick={redo}>
+                <Icon name="redo" />
+              </button>
+            </>
+          }
+          tabs={[
+            {
+              id: 'home',
+              label: 'Home',
+              groups: [
+                [T('select', 'select', 'Select'), T('hand', 'hand', 'Pan')],
+                [T('editText', 'editText', 'Edit text'), T('text', 'text', 'Add text'), T('highlight', 'highlight', 'Highlight'), T('note', 'note', 'Comment')],
+                [
+                  { icon: 'sign', label: 'Fill & Sign', title: 'Draw, type or upload your signature and place it', accent: true, onClick: () => setSigDialog({}) },
+                  { icon: 'stamp', label: 'Stamp', title: 'Approved, Received, Paid and your own stamps', onClick: () => setSigDialog({ tab: 'stamp' }) },
+                  { icon: 'image', label: 'Picture', title: 'Insert a picture from a file (or paste one with Ctrl+V)', onClick: () => imageInput.current?.click() },
+                ],
+                [
+                  { icon: 'search', label: 'Find', title: 'Find words in the document (Ctrl+F)', on: panel === 'search', onClick: () => setPanel(panel === 'search' ? null : 'search') },
+                  { icon: 'ocr', label: 'OCR', title: 'Recognize text in a scanned document so it can be searched and copied', onClick: () => setToolDialog('ocr') },
+                ],
+                [
+                  { icon: 'fit', label: 'Fit width', title: 'Zoom so the page fills the window width (Ctrl 0)', onClick: () => fitWidth() },
+                  { icon: 'file', label: 'Fit page', title: 'Zoom so the whole page is visible', onClick: () => fitPage() },
+                  { icon: 'file', label: 'Single', title: 'One page at a time, scrolling down', on: !book, onClick: () => setView(false) },
+                  { icon: 'columns', label: 'Two pages', title: 'Two pages side by side', on: book, disabled: !pdf || pdf.numPages < 2, onClick: () => setView(true) },
+                ],
+              ],
+            },
+            {
+              id: 'comment',
+              label: 'Comment',
+              groups: [
+                [T('highlight', 'highlight', 'Highlight'), T('underline', 'underline', 'Underline'), T('strike', 'strike', 'Strikeout'), T('note', 'note', 'Sticky note'), T('mark', 'check', 'Check mark')],
+                [T('ink', 'ink', 'Draw'), T('rect', 'rect', 'Rectangle'), T('ellipse', 'ellipse', 'Ellipse'), T('line', 'line', 'Line'), T('arrow', 'arrow', 'Arrow')],
+                [
+                  { icon: 'stamp', label: 'Stamp', title: 'Approved, Received, Paid and your own stamps', onClick: () => setSigDialog({ tab: 'stamp' }) },
+                  { icon: 'comments', label: 'All comments', title: 'List every comment in this document', on: panel === 'comments', onClick: () => setPanel(panel === 'comments' ? null : 'comments') },
+                ],
+              ],
+            },
+            {
+              id: 'edit',
+              label: 'Edit',
+              groups: [
+                [T('editText', 'editText', 'Edit text'), T('text', 'text', 'Add text'), T('move', 'moveTool', 'Move'), T('whiteout', 'whiteout', 'Whiteout')],
+                [
+                  { icon: 'image', label: 'Add picture', title: 'Insert a picture from a file (or paste one with Ctrl+V)', onClick: () => imageInput.current?.click() },
+                  T('pickup', 'extract', 'Pick up picture', 'Click a picture on the page (like a signature) to save it for reuse or copy it'),
+                ],
+                [
+                  { icon: 'water', label: 'Watermark', onClick: () => setToolDialog('watermark') },
+                  { icon: 'hash', label: 'Header & footer', title: 'Headers and footers with ready-made templates', onClick: () => setToolDialog('headers') },
+                  { icon: 'hash', label: 'Page numbers', title: 'Page numbers or Bates numbers', onClick: () => setToolDialog('numbers') },
+                ],
+              ],
+            },
+            {
+              id: 'form',
+              label: 'Form',
+              groups: [
+                [
+                  T('field', 'form', 'Add field', 'Draw fillable fields: text, check box, radio, dropdown, list, signature'),
+                  { icon: 'check', label: 'Test form', title: 'Make the new fields fillable now so you can try them', onClick: () => run('Making the fields fillable…', async (b) => b) },
+                ],
+                [{ icon: 'formInput', label: 'Flatten', title: 'Turn filled-in fields and markup into plain page content', onClick: quickActions.flatten }],
+              ],
+            },
+            {
+              id: 'page',
+              label: 'Page',
+              groups: [
+                [
+                  { icon: 'pages', label: 'Organize', title: 'Reorder, rotate, copy and delete pages', on: panel === 'pages', onClick: () => setPanel(panel === 'pages' ? null : 'pages') },
+                  { icon: 'plus', label: 'Blank page', title: 'Insert a blank page after this one', onClick: () => pageActions.insertBlank(current + 1) },
+                  { icon: 'add', label: 'Insert file', title: 'Insert pages from another PDF after this one', onClick: () => pageActions.insertFile(current + 1) },
+                ],
+                [
+                  { icon: 'rotL', label: 'Rotate left', title: 'Rotate this page to the left', onClick: () => pageActions.rotate([current], -90) },
+                  { icon: 'rotR', label: 'Rotate right', title: 'Rotate this page to the right', onClick: () => pageActions.rotate([current], 90) },
+                  { icon: 'extract', label: 'Extract', title: 'Open this page as a new PDF', onClick: () => pageActions.extract([current]) },
+                  { icon: 'trash', label: 'Delete page', title: 'Delete this page (Undo brings it back)', disabled: !pdf || pdf.numPages < 2, onClick: () => pageActions.remove([current]) },
+                ],
+                [
+                  { icon: 'merge', label: 'Combine', title: 'Add other PDFs to the end of this one', onClick: quickActions.combine },
+                  { icon: 'split', label: 'Split', title: 'Split by page count, ranges, size or bookmarks', onClick: () => setToolDialog('split') },
+                ],
+                [
+                  { icon: 'fit', label: 'Crop', onClick: () => setToolDialog('crop') },
+                  { icon: 'copy', label: 'Per sheet', title: 'Several pages per sheet, or booklet printing', onClick: () => setToolDialog('sheets') },
+                ],
+                [
+                  { icon: 'bookmark', label: 'Bookmarks', on: panel === 'bookmarks', onClick: () => setPanel(panel === 'bookmarks' ? null : 'bookmarks') },
+                  { icon: 'paperclip', label: 'Attachments', on: panel === 'attachments', onClick: () => setPanel(panel === 'attachments' ? null : 'attachments') },
+                ],
+              ],
+            },
+            {
+              id: 'protect',
+              label: 'Protect',
+              groups: [
+                [
+                  { icon: 'lock', label: 'Password', title: 'Protect with a password (AES-256)', onClick: () => setToolDialog('protect') },
+                  T('redact', 'redact', 'Redact', 'Mark areas to remove for good when you save'),
+                ],
+                [
+                  { icon: 'sign', label: 'Fill & Sign', title: 'Draw, type or upload your signature and place it', onClick: () => setSigDialog({}) },
+                  { icon: 'shield', label: 'Certificate', title: 'Sign with a digital certificate (.pfx / .p12)', onClick: () => setToolDialog('certSign') },
+                  { icon: 'fileCheck', label: 'Check signatures', onClick: () => setToolDialog('sigCheck') },
+                ],
+                [
+                  { icon: 'download', label: 'Flattened copy', title: 'Save a copy with everything flattened into the page', onClick: quickActions.saveCopyFlattened },
+                  { icon: 'fileCheck', label: 'PDF/A', title: 'Save an archive (PDF/A) copy', onClick: () => setToolDialog('pdfa') },
+                ],
+              ],
+            },
+            {
+              id: 'convert',
+              label: 'Convert',
+              groups: [
+                [
+                  { icon: 'word', label: 'To Word', onClick: () => setToolDialog('toWord') },
+                  { icon: 'excel', label: 'To Excel', onClick: () => exportOffice('excel') },
+                  { icon: 'ppt', label: 'To PowerPoint', onClick: () => setToolDialog('toPpt') },
+                ],
+                [
+                  { icon: 'image', label: 'To images', title: 'Save pages as JPG or PNG', onClick: () => setToolDialog('exportImages') },
+                  { icon: 'txt', label: 'To text', onClick: quickActions.exportText },
+                  { icon: 'fileCheck', label: 'To PDF/A', onClick: () => setToolDialog('pdfa') },
+                ],
+              ],
+            },
+            {
+              id: 'tools',
+              label: 'Tools',
+              groups: [
+                [
+                  { icon: 'compress', label: 'Compress', title: 'Make the file smaller', onClick: quickActions.compress },
+                  { icon: 'ocr', label: 'OCR', title: 'Recognize text in a scanned document', onClick: () => setToolDialog('ocr') },
+                  { icon: 'copy', label: 'Compare', title: 'Compare with another PDF', onClick: () => setToolDialog('compare') },
+                ],
+                [
+                  { icon: 'water', label: 'Watermark', onClick: () => setToolDialog('watermark') },
+                  { icon: 'hash', label: 'Page numbers', onClick: () => setToolDialog('numbers') },
+                ],
+                [{ icon: 'info', label: 'Properties', title: 'Title, author and other document details', onClick: () => setToolDialog('properties') }],
+              ],
+            },
+          ]}
+        />
+        <input
+          ref={imageInput}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            onImageFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
 
         {/* ---------- context bar (style for active tool / selection) ---------- */}
         <ContextBar
@@ -1462,7 +1466,7 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
                     ))}
                   </div>
                   {pdf && hits.length === 0 && query && (
-                    <p className="muted small-text">No matches. If this is a scanned document, run <b>All tools → Recognize text (OCR)</b> first.</p>
+                    <p className="muted small-text">No matches. If this is a scanned document, click <b>OCR</b> on the Home tab first.</p>
                   )}
                 </div>
               )}
@@ -1513,44 +1517,66 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
         </div>
 
         <div className="statusbar">
-          <span>{tab.path || 'Unsaved document'}</span>
-          <span className="tb-spacer" />
-          <span className="view-switch" role="group" aria-label="View">
-            <button className={!book ? 'on' : ''} onClick={() => {
-              const keep = current;
-              setBook(false);
-              fitWidth(false);
-              requestAnimationFrame(() => requestAnimationFrame(() => {
-                const el = pageEls.current[keep];
-                if (el && viewerRef.current) viewerRef.current.scrollTop = el.offsetTop - 16;
-              }));
-            }} title="One page at a time, scrolling down">Single</button>
-            <button
-              className={book ? 'on' : ''}
-              disabled={!pdf || pdf.numPages < 2}
-              title="Two pages side by side. Zoom and editing work as usual."
-              onClick={() => {
-                const keep = current;
-                setBook(true);
-                fitWidth(true);
-                requestAnimationFrame(() => requestAnimationFrame(() => {
-                  const el = pageEls.current[keep];
-                  if (el && viewerRef.current) viewerRef.current.scrollTop = el.offsetTop - 16;
-                }));
+          <span className="sb-nav" role="group" aria-label="Pages">
+            <button className="icon-btn" title="First page (Home)" aria-label="First page" disabled={current === 0} onClick={() => scrollTo(0)}>
+              <Icon name="chevL" size={14} /><Icon name="chevL" size={14} />
+            </button>
+            <button className="icon-btn" title="Previous page" aria-label="Previous page" disabled={current === 0} onClick={() => scrollTo(current - 1)}>
+              <Icon name="chevL" size={14} />
+            </button>
+            <input
+              className="page-input"
+              aria-label="Page number"
+              value={current + 1}
+              onChange={(e) => {
+                const n = parseInt(e.target.value, 10);
+                if (n >= 1 && n <= (pdf?.numPages || 0)) scrollTo(n - 1);
               }}
-            >
-              Double
+            />
+            <span className="muted">of {pdf?.numPages || '…'}</span>
+            <button className="icon-btn" title="Next page" aria-label="Next page" disabled={!pdf || current >= pdf.numPages - 1} onClick={() => scrollTo(current + 1)}>
+              <Icon name="chevR" size={14} />
+            </button>
+            <button className="icon-btn" title="Last page (End)" aria-label="Last page" disabled={!pdf || current >= pdf.numPages - 1} onClick={() => pdf && scrollTo(pdf.numPages - 1)}>
+              <Icon name="chevR" size={14} /><Icon name="chevR" size={14} />
             </button>
           </span>
+          <span className="sb-path" title={tab.path || ''}>{tab.path || 'Unsaved document'}</span>
+          <span className="tb-spacer" />
           {pendingCount > 0 && <span className="pill">{pendingCount} unsaved edit{pendingCount === 1 ? '' : 's'}</span>}
           {redactCount > 0 && <span className="pill danger">{redactCount} redaction{redactCount === 1 ? '' : 's'} will be applied on save</span>}
           <span className="muted">{(tab.bytes.length / 1024).toFixed(0)} KB</span>
+          <span className="view-switch" role="group" aria-label="View">
+            <button className={!book ? 'on' : ''} onClick={() => setView(false)} title="One page at a time, scrolling down">Single</button>
+            <button className={book ? 'on' : ''} disabled={!pdf || pdf.numPages < 2} title="Two pages side by side" onClick={() => setView(true)}>Two pages</button>
+          </span>
+          <span className="sb-zoom" role="group" aria-label="Zoom">
+            <button className="icon-btn" title="Zoom out (Ctrl -)" aria-label="Zoom out" onClick={() => zoomTo(zoom / 1.2)}>
+              <Icon name="zoomOut" size={16} />
+            </button>
+            <input
+              type="range"
+              className="zoom-slider"
+              aria-label="Zoom"
+              min={20}
+              max={400}
+              step={5}
+              value={Math.round(Math.min(400, Math.max(20, zoom * 100)))}
+              onChange={(e) => zoomTo(Number(e.target.value) / 100)}
+            />
+            <button className="icon-btn" title="Zoom in (Ctrl +)" aria-label="Zoom in" onClick={() => zoomTo(zoom * 1.2)}>
+              <Icon name="zoomIn" size={16} />
+            </button>
+            <button className="zoom-label" title="Fit width (Ctrl 0). Click again for fit page" onClick={() => (Math.abs(zoom - 1) < 0.01 ? fitWidth() : fitPage())}>
+              {Math.round(zoom * 100)}%
+            </button>
+          </span>
         </div>
 
         {busy && (
           <div className="busy">
             <div className="busy-card">
-              <div className="spinner" />
+              <SnailLoader />
               <div>{busy.msg}</div>
               {busy.frac !== undefined && (
                 <div className="progress">
@@ -1631,7 +1657,7 @@ function ContextBar({
 
   const hints: Partial<Record<Tool, string>> = {
     select: 'Click text to edit · drag over text to select it · click markup to move or resize',
-    editText: 'Every outlined piece of text can be edited: click it, type, then Save. It keeps the original font and size. No outlines? The page is a scan; run All tools → OCR first.',
+    editText: 'Every outlined piece of text can be edited: click it, type, then Save. It keeps the original font and size. No outlines? The page is a scan; click OCR on the Home tab first.',
     highlight: 'Select text to highlight it, or drag a box on scanned pages.',
     underline: 'Select text to underline it.',
     strike: 'Select text to strike it through.',
