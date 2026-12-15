@@ -102,7 +102,13 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
   useEffect(() => {
     window.acro.listFonts().then(setFonts).catch(() => {});
   }, []);
-  const [selectedId, setSelected] = useState<string | null>(null);
+  const [selectedId, setSelectedOne] = useState<string | null>(null);
+  // a group picked with a box or Shift+click; picking a single item (from anywhere) drops the group
+  const [group, setGroup] = useState<string[]>([]);
+  const setSelected: typeof setSelectedOne = useCallback((v) => {
+    setGroup([]);
+    setSelectedOne(v);
+  }, []);
   const [editingId, setEditing] = useState<string | null>(null);
   const [panel, setPanel] = useState<'pages' | 'search' | 'comments' | 'bookmarks' | 'attachments' | null>('pages');
   const [current, setCurrent] = useState(0);
@@ -416,6 +422,7 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
       annots: tab.annots,
       form: tab.form,
       selectedId,
+      selectedIds: group.length ? group : selectedId ? [selectedId] : [],
       editingId,
       hits,
       activeHit,
@@ -456,6 +463,11 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
         onUpdate((t) => ({ ...t, past: [...t.past.slice(-60), snap(t)], future: [] }));
       },
       select: setSelected,
+      selectMany(ids) {
+        if (ids.length <= 1) return setSelected(ids[0] ?? null);
+        setSelectedOne(null);
+        setGroup(ids);
+      },
       edit: setEditing,
       setFormValue(name, value) {
         mutate((t) => ({ form: { ...t.form, [name]: value } }), false);
@@ -497,7 +509,7 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
         })().catch((e) => toast(errText(e), 'error'));
       },
     }),
-    [zoom, tool, style, tab.annots, tab.form, selectedId, editingId, hits, activeHit, pendingImage, mutate, onUpdate],
+    [zoom, tool, style, tab.annots, tab.form, selectedId, group, editingId, hits, activeHit, pendingImage, mutate, onUpdate, setSelected],
   );
 
   const imageInput = useRef<HTMLInputElement>(null);
@@ -1093,6 +1105,24 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
         // Enter on a selected text box starts editing it
         e.preventDefault();
         setEditing(selectedId);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && group.length) {
+        // same rules as removeAnnot, in one step so a single Undo brings the whole group back
+        const ids = new Set(group);
+        let picture = false;
+        mutate((t) => ({
+          annots: t.annots.flatMap((a): Annot[] => {
+            if (!ids.has(a.id)) return a.type === 'replace' && a.pushedBy && ids.has(a.pushedBy) ? [] : [a];
+            if (a.type === 'move' && a.picture && a.dx > -4000) {
+              picture = true;
+              return [{ ...a, dx: -5000, dy: 0 }];
+            }
+            if (a.type === 'field' && a.srcField) return [{ ...a, gone: true }];
+            if (a.type === 'replace' && a.srcAnnot) return [{ ...a, text: '' }];
+            return [];
+          }),
+        }));
+        setSelected(null);
+        setTimeout(() => picture && commitRef.current?.(), 80);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
         api.removeAnnot(selectedId);
       } else if (e.key === 'Escape') {
@@ -1656,7 +1686,7 @@ function ContextBar({
   };
 
   const hints: Partial<Record<Tool, string>> = {
-    select: 'Click text to edit · drag over text to select it · click markup to move or resize',
+    select: 'Click text to edit · drag on empty space to box-select markup, then drag to move it all · Shift+click adds or removes',
     editText: 'Every outlined piece of text can be edited: click it, type, then Save. It keeps the original font and size. No outlines? The page is a scan; click OCR on the Home tab first.',
     highlight: 'Select text to highlight it, or drag a box on scanned pages.',
     underline: 'Select text to underline it.',

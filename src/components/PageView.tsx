@@ -420,17 +420,48 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
 
   // ---------- text markup (highlight / underline / strike) & edit text ----------
   const markStart = useRef<[number, number] | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
   const onWrapPointerDown = (e: React.PointerEvent) => {
     if (MARKUP_TOOLS.has(tool)) markStart.current = toPage(e.clientX, e.clientY);
-    if (tool === 'select' && e.target === e.currentTarget) ed.select(null);
-    // Select tool: clicking a picture on the page (a signature, a logo) selects it so it can be moved or deleted
-    if (tool === 'select' && page) {
-      const t = e.target as HTMLElement;
-      if (e.button === 0 && (t === e.currentTarget || t.classList.contains('page-canvas') || t.classList.contains('textLayer'))) {
-        const [px, py] = toPage(e.clientX, e.clientY);
-        void pickPictureHere(px, py);
-      }
-    }
+    if (tool !== 'select' || !page || e.button !== 0) return;
+    const t = e.target as HTMLElement;
+    // empty page (not a word, not a markup): a click selects a picture there, a drag draws a box that selects everything it touches
+    if (!(t === e.currentTarget || t.classList.contains('page-canvas') || t.classList.contains('textLayer'))) return;
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    const before = additive ? ed.selectedIds : [];
+    // finish any text being typed, then keep the browser from starting a text selection
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    e.preventDefault();
+    const [x0, y0] = toPage(e.clientX, e.clientY);
+    const sx = e.clientX, sy = e.clientY;
+    let dragging = false;
+    const move = (ev: PointerEvent) => {
+      if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+      dragging = true;
+      const [x, y] = toPage(ev.clientX, ev.clientY);
+      const r = normRect(x0, y0, Math.max(0, Math.min(size.w, x)), Math.max(0, Math.min(size.h, y)));
+      setMarquee(r);
+      const inBox = ed.annots
+        .filter((a) => a.page === index && !(a.type === 'field' && a.gone) && !(a.type === 'move' && a.dx <= -4000) && !(a.type === 'replace' && a.pushedBy))
+        .filter((a) => {
+          const b = annotBounds(a);
+          return b.x < r.x + r.w && b.x + b.w > r.x && b.y < r.y + r.h && b.y + b.h > r.y;
+        })
+        .map((a) => a.id);
+      ed.selectMany([...new Set([...before, ...inBox])]);
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setMarquee(null);
+      if (dragging) return;
+      if (!additive) ed.select(null);
+      // Select tool: clicking a picture on the page (a signature, a logo) selects it so it can be moved or deleted
+      const [px, py] = toPage(ev.clientX, ev.clientY);
+      void pickPictureHere(px, py);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   };
   const pics = useRef<PagePicture[] | null>(null);
   const pickPictureHere = async (px: number, py: number) => {
@@ -696,6 +727,7 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
       </div>
 
       {!textOnTop && <div className="capture" onPointerDown={onCapturePointerDown} />}
+      {marquee && <div className="marquee" style={{ left: marquee.x * zoom, top: marquee.y * zoom, width: marquee.w * zoom, height: marquee.h * zoom }} />}
       <div className="page-number">{index + 1}</div>
     </div>
   );
@@ -806,7 +838,7 @@ function arrowHead(a: { x1: number; y1: number; x2: number; y2: number; width: n
 
 function SvgAnnot({ a, zoom: z }: { a: Annot; zoom: number }) {
   const ed = useEditor();
-  const sel = ed.selectedId === a.id;
+  const sel = ed.selectedIds.includes(a.id);
   const interactive = ed.tool === 'select';
   const onDown = (e: React.PointerEvent) => interactive && startMove(e, a, ed, z);
   const common = { onPointerDown: onDown, className: `svg-annot ${sel ? 'selected' : ''} ${interactive ? 'interactive' : ''}` };
@@ -915,8 +947,16 @@ function startMove(e: React.PointerEvent, a: Annot, ed: ReturnType<typeof useEdi
   if (e.button !== 0) return;
   e.stopPropagation();
   e.preventDefault();
-  const opensEditor = a.type === 'text' || a.type === 'replace' || (a.type === 'note' && ed.selectedId === a.id);
-  ed.select(a.id);
+  // Shift/Ctrl+click adds the item to the selection, or takes it out again
+  if (e.shiftKey || e.ctrlKey || e.metaKey) {
+    const ids = ed.selectedIds;
+    ed.selectMany(ids.includes(a.id) ? ids.filter((x) => x !== a.id) : [...ids, a.id]);
+    return;
+  }
+  // grabbing one item of a group drags the whole group
+  const group = ed.selectedIds.length > 1 && ed.selectedIds.includes(a.id) ? ed.selectedIds : null;
+  const opensEditor = !group && (a.type === 'text' || a.type === 'replace' || (a.type === 'note' && ed.selectedId === a.id));
+  if (!group) ed.select(a.id);
   const sx = e.clientX, sy = e.clientY;
   let moved = false;
   let last = [0, 0];
@@ -927,11 +967,13 @@ function startMove(e: React.PointerEvent, a: Annot, ed: ReturnType<typeof useEdi
     moved = true;
     const ddx = dx - last[0], ddy = dy - last[1];
     last = [dx, dy];
-    ed.changeAnnot(a.id, (cur) => moveAnnotBy(cur, ddx, ddy), false);
+    for (const id of group || [a.id]) ed.changeAnnot(id, (cur) => moveAnnotBy(cur, ddx, ddy), false);
   };
   const up = () => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
+    // a plain click (no drag) on one item of a group picks just that item
+    if (!moved && group) ed.select(a.id);
     if (!moved && opensEditor) ed.edit(a.id);
   };
   window.addEventListener('pointermove', move);
@@ -987,7 +1029,9 @@ function startResize(e: React.PointerEvent, a: Annot & Rect, ed: ReturnType<type
 function HtmlAnnot({ a, draft, painted }: { a: Annot; draft?: boolean; painted?: boolean }) {
   const ed = useEditor();
   const z = ed.zoom;
-  const sel = ed.selectedId === a.id && !draft;
+  const sel = ed.selectedIds.includes(a.id) && !draft;
+  // resize/rotate handles and a note's comment box only for a single selected item, not a group
+  const only = sel && ed.selectedId === a.id;
   const editing = ed.editingId === a.id;
   // in Edit text mode, existing text boxes (imported from the PDF) are clickable too
   const interactive = !draft && (ed.tool === 'select' || (ed.tool === 'editText' && a.type === 'replace' && !!a.srcAnnot));
@@ -1051,9 +1095,13 @@ function HtmlAnnot({ a, draft, painted }: { a: Annot; draft?: boolean; painted?:
       };
       if (a.type === 'replace' && a.orig) st.background = 'transparent'; // only the original word is hidden (see cover below)
       if (a.type === 'replace' && a.baseline !== undefined && a.startX !== undefined) {
-        // sit the preview on the original baseline (≈0.9em ascent) and start x
-        st.lineHeight = 1;
-        st.padding = `${Math.max(0, (a.baseline - a.y - a.fontSize * 0.9) * z)}px 0 0 ${Math.max(0, (a.startX - a.x) * z)}px`;
+        // sit the preview on the baseline (≈0.9em ascent + 0.1em half-leading) and start x; extra lines
+        // sit 1.2em apart, the same spacing the saved PDF uses (bake.ts)
+        st.lineHeight = 1.2;
+        const padTop = (a.baseline - a.y - a.fontSize) * z;
+        st.padding = `${Math.max(0, padTop)}px 0 0 ${Math.max(0, (a.startX - a.x) * z)}px`;
+        // a tight box (top under one em above the baseline): lift the text instead of letting it sink
+        if (padTop < 0) st.top = padTop;
         const ws = docWordSpacing(a);
         if (ws) st.wordSpacing = ws * z;
       }
@@ -1133,7 +1181,7 @@ function HtmlAnnot({ a, draft, painted }: { a: Annot; draft?: boolean; painted?:
           <div className="note-icon" style={{ background: a.color }}>
             <Icon name="note" size={14 * Math.min(z, 1.6)} />
           </div>
-          {(editing || sel) && (
+          {(editing || only) && (
             <div className="note-pop" onPointerDown={(e) => e.stopPropagation()}>
               <textarea
                 ref={editing ? taRef : undefined}
@@ -1164,10 +1212,10 @@ function HtmlAnnot({ a, draft, painted }: { a: Annot; draft?: boolean; painted?:
       onDoubleClick={onDbl}
     >
       {painted ? null : body}
-      {sel && isBoxAnnot(a) && (
+      {only && isBoxAnnot(a) && (
         <div className="resize-handle" onPointerDown={(e) => startResize(e, a as Annot & Rect, ed, z)} />
       )}
-      {sel && canSpin && (
+      {only && canSpin && (
         <div className="rotate-handle" title="Drag to rotate · Shift snaps to 15°" onPointerDown={(e) => startRotate(e, a, ed)}>
           <Icon name="rotR" size={12} />
         </div>

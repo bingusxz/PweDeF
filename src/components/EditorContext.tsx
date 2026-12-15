@@ -21,6 +21,8 @@ export interface EditorApi {
   annots: Annot[];
   form: FormValues;
   selectedId: string | null;
+  /** everything selected: the one item, or the group picked with a box / Shift+click */
+  selectedIds: string[];
   editingId: string | null;
   hits: Hit[];
   activeHit: number;
@@ -30,6 +32,8 @@ export interface EditorApi {
   removeAnnot(id: string): void;
   pushHistory(): void;
   select(id: string | null): void;
+  /** select several items at once (box select, Shift+click) */
+  selectMany(ids: string[]): void;
   edit(id: string | null): void;
   setFormValue(name: string, value: string | boolean): void;
   placeImageAt(page: number, x: number, y: number, fit?: Rect): void;

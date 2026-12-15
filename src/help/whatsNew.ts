@@ -3,6 +3,16 @@ export type Release = { version: string; title: string; items: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: '1.3.1',
+    title: 'Select several things at once',
+    items: [
+      'With Select, drag on an empty part of the page to draw a box. Everything it touches is selected, and dragging any of them moves them all together.',
+      'Shift+click or Ctrl+click adds an item to the selection or takes it out. Delete removes the whole group, and one Undo brings it back.',
+      'Edited text you move now stays where you drop it, instead of jumping back to its old line.',
+      'A second line typed into edited text shows in full and keeps the same line spacing as the saved PDF.',
+    ],
+  },
+  {
     version: '1.3.0',
     title: 'Every tool now has a name',
     items: [

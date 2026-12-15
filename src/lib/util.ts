@@ -87,6 +87,15 @@ export function moveAnnot<T extends Annot>(a: T, dx: number, dy: number): T {
       return { ...a, x1: a.x1 + dx, y1: a.y1 + dy, x2: a.x2 + dx, y2: a.y2 + dy };
     case 'move':
       return { ...a, dx: a.dx + dx, dy: a.dy + dy };
+    case 'replace':
+      // an edited line draws at its own baseline and start: they travel with the box (orig stays, it marks the words to remove)
+      return {
+        ...a,
+        x: a.x + dx,
+        y: a.y + dy,
+        baseline: a.baseline === undefined ? undefined : a.baseline + dy,
+        startX: a.startX === undefined ? undefined : a.startX + dx,
+      };
     default:
       return { ...a, x: (a as any).x + dx, y: (a as any).y + dy };
   }
