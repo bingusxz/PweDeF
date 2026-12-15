@@ -413,6 +413,15 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
     registerSave(save);
   }, [registerSave, save]);
 
+  // An area grabbed (box select or Move tool) but never moved is dropped once it is deselected:
+  // left in place it would still rewrite that text on save, for no change.
+  useEffect(() => {
+    const keep = new Set(group.length ? group : selectedId ? [selectedId] : []);
+    const idle = (a: Annot) => a.type === 'move' && !a.picture && a.dx === 0 && a.dy === 0 && !keep.has(a.id);
+    if (!tabRef.current.annots.some(idle)) return;
+    onUpdate((t) => ({ ...t, annots: t.annots.filter((a) => !idle(a)) }));
+  }, [selectedId, group, onUpdate]);
+
   // ---------- annotations API ----------
   const api: EditorApi = useMemo(
     () => ({
@@ -441,9 +450,11 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
         // a text box that came from the PDF: deleting it blanks it, so the original is removed on save
         const cur = tabRef.current.annots.find((a) => a.id === id);
         // a picture picked with the Select tool: Delete moves it off the page on save (Delete again, or Undo, brings it back)
-        if (cur && cur.type === 'move' && cur.picture && cur.dx > -4000) {
+        // an area grabbed with Select or Move: Delete erases what is inside (it is moved off the page on save), instead of just cancelling the move
+        if (cur && cur.type === 'move' && cur.dx > -4000) {
           mutate((t) => ({ annots: t.annots.map((a) => (a.id === id ? ({ ...a, dx: -5000, dy: 0 } as Annot) : a)) }));
-          setTimeout(() => commitRef.current?.(), 80);
+          setSelected((s) => (s === id ? null : s));
+          if (cur.picture) setTimeout(() => commitRef.current?.(), 80);
           return;
         }
         if (cur && cur.type === 'field' && cur.srcField) {
@@ -1112,8 +1123,8 @@ export function Editor({ tab, pageClipboard, setPageClipboard, onUpdate, openNew
         mutate((t) => ({
           annots: t.annots.flatMap((a): Annot[] => {
             if (!ids.has(a.id)) return a.type === 'replace' && a.pushedBy && ids.has(a.pushedBy) ? [] : [a];
-            if (a.type === 'move' && a.picture && a.dx > -4000) {
-              picture = true;
+            if (a.type === 'move' && a.dx > -4000) {
+              if (a.picture) picture = true;
               return [{ ...a, dx: -5000, dy: 0 }];
             }
             if (a.type === 'field' && a.srcField) return [{ ...a, gone: true }];
@@ -1686,7 +1697,7 @@ function ContextBar({
   };
 
   const hints: Partial<Record<Tool, string>> = {
-    select: 'Click text to edit · drag on empty space to box-select markup, then drag to move it all · Shift+click adds or removes',
+    select: 'Click text to edit · drag a box from empty space to grab everything inside, then drag it to move · Shift+click adds or removes',
     editText: 'Every outlined piece of text can be edited: click it, type, then Save. It keeps the original font and size. No outlines? The page is a scan; click OCR on the Home tab first.',
     highlight: 'Select text to highlight it, or drag a box on scanned pages.',
     underline: 'Select text to underline it.',

@@ -3,6 +3,15 @@ export type Release = { version: string; title: string; items: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: '1.3.2',
+    title: 'Grab part of the page and move it',
+    items: [
+      "With Select, drag a box from an empty spot to grab everything inside it, including the PDF's own words and pictures, then drag to move the whole block.",
+      'Delete on a grabbed or moved area now erases what is inside, instead of putting it back. Undo brings it back.',
+      'Moved content no longer shows a stray "0" or a leftover dashed frame.',
+    ],
+  },
+  {
     version: '1.3.1',
     title: 'Select several things at once',
     items: [

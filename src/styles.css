@@ -1262,6 +1262,10 @@ g.svg-annot.interactive {
   border: 1.5px dashed var(--serial);
   pointer-events: none;
 }
+/* with Select, a moved area looks like plain page content; the selection outline shows it while selected */
+.page.tool-select .move-frame {
+  display: none;
+}
 .page.tool-move .capture {
   cursor: move;
 }

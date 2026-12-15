@@ -207,7 +207,8 @@ export async function bake(
           w: t.orig.w,
           h: t.orig.h,
           orig: t.orig,
-          text: t.text,
+          // a deleted area (moved off the page): its words are removed, not redrawn out of sight
+          text: mv.dx <= -4000 ? '' : t.text,
           fontSize: t.fontSize,
           color: t.color,
           bg: '#ffffff',

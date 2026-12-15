@@ -435,13 +435,15 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
     const [x0, y0] = toPage(e.clientX, e.clientY);
     const sx = e.clientX, sy = e.clientY;
     let dragging = false;
+    let r: Rect = { x: x0, y: y0, w: 0, h: 0 };
+    let inBox: string[] = [];
     const move = (ev: PointerEvent) => {
       if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
       dragging = true;
       const [x, y] = toPage(ev.clientX, ev.clientY);
-      const r = normRect(x0, y0, Math.max(0, Math.min(size.w, x)), Math.max(0, Math.min(size.h, y)));
+      r = normRect(x0, y0, Math.max(0, Math.min(size.w, x)), Math.max(0, Math.min(size.h, y)));
       setMarquee(r);
-      const inBox = ed.annots
+      inBox = ed.annots
         .filter((a) => a.page === index && !(a.type === 'field' && a.gone) && !(a.type === 'move' && a.dx <= -4000) && !(a.type === 'replace' && a.pushedBy))
         .filter((a) => {
           const b = annotBounds(a);
@@ -454,7 +456,28 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       setMarquee(null);
-      if (dragging) return;
+      if (dragging) {
+        // the page's own words, lines and pictures inside the box come along too, like the Move tool
+        if (r.w > 6 && r.h > 6 && areaHasInk(canvasRef.current!, r, canvasRef.current!.width / size.w)) {
+          const id = uid();
+          const sel = captureArea(r);
+          ed.addAnnot({ id, page: index, type: 'move', from: r, dx: 0, dy: 0, snapshot: sel.snapshot, texts: sel.texts });
+          ed.selectMany([...new Set([...before, ...inBox, id])]);
+          sel.texts.forEach((t, k) => {
+            const name = sel.fontNames[k];
+            if (name)
+              window.acro.matchFont(name).then((m) => {
+                if (m)
+                  ed.changeAnnot(
+                    id,
+                    (c) => (c.type === 'move' ? { ...c, texts: c.texts.map((x, j) => (j === k ? { ...x, family: m.family, bold: m.bold, italic: x.italic || m.italic } : x)) } : c),
+                    false,
+                  );
+              });
+          });
+        }
+        return;
+      }
       if (!additive) ed.select(null);
       // Select tool: clicking a picture on the page (a signature, a logo) selects it so it can be moved or deleted
       const [px, py] = toPage(ev.clientX, ev.clientY);
@@ -759,6 +782,20 @@ export function docWordSpacing(a: { origText?: string; origWidth?: number; fontS
   measureCtx.font = `${a.italic ? 'italic ' : ''}${a.bold ? 700 : 400} ${a.fontSize}px "${a.previewFamily || a.family || 'Arial'}", sans-serif`;
   const extra = (a.origWidth - measureCtx.measureText(a.origText).width) / spaces;
   return Math.max(-a.fontSize * 0.15, Math.min(a.fontSize * 1.5, extra));
+}
+
+/** Is anything printed inside this rect (page units), or is it blank paper? */
+function areaHasInk(canvas: HTMLCanvasElement, r: Rect, k: number): boolean {
+  try {
+    const x = Math.max(0, Math.floor(r.x * k)), y = Math.max(0, Math.floor(r.y * k));
+    const w = Math.min(canvas.width - x, Math.ceil(r.w * k)), h = Math.min(canvas.height - y, Math.ceil(r.h * k));
+    if (w < 1 || h < 1) return false;
+    const d = canvas.getContext('2d')!.getImageData(x, y, w, h).data;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 40 && d[i] + d[i + 1] + d[i + 2] < 690) return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /** Same as sampleInk, for a rect in page units (k = canvas pixels per page unit). */
@@ -1151,7 +1188,7 @@ function HtmlAnnot({ a, draft, painted }: { a: Annot; draft?: boolean; painted?:
     case 'move':
       body = (
         <>
-          {(a.dx || a.dy) && (a.picture && a.snapshot ? (
+          {(a.dx !== 0 || a.dy !== 0) && (a.picture && a.snapshot ? (
             // a picture: erase only its own ink at the old spot (a white box would also wipe lines and words around it)
             <img src={a.snapshot} draggable={false} alt="" className="move-erase" style={{ left: -a.dx * z, top: -a.dy * z, width: a.from.w * z, height: a.from.h * z }} />
           ) : (
