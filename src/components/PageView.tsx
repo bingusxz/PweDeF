@@ -349,6 +349,13 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
     return same.slice(lo, hi + 1).map((s) => s.k);
   };
 
+  /**
+   * Is this point in a spot whose content was moved away or deleted? The text layer still holds the
+   * original words there (invisible), and they must not be clickable or grabbable a second time.
+   */
+  const vacated = (x: number, y: number) =>
+    ed.annots.some((a) => a.page === index && a.type === 'move' && (a.dx !== 0 || a.dy !== 0) && x >= a.from.x && x <= a.from.x + a.from.w && y >= a.from.y && y <= a.from.y + a.from.h);
+
   /** Snapshot + text runs inside a Move selection. */
   const captureArea = (r: Rect) => {
     const canvas = canvasRef.current!;
@@ -369,7 +376,7 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
       if (!item.str || !item.str.trim()) continue;
       const g = itemGeom(item);
       const inside = g.rect.x >= r.x - 1 && g.rect.y >= r.y - 1 && g.rect.x + g.rect.w <= r.x + r.w + 1 && g.rect.y + g.rect.h <= r.y + r.h + 1;
-      if (!inside) continue;
+      if (!inside || vacated(g.rect.x + g.rect.w / 2, g.rect.y + g.rect.h / 2)) continue;
       const name = fontNameOf(item);
       const fam = name.toLowerCase();
       texts.push({
@@ -426,7 +433,8 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
     if (tool !== 'select' || !page || e.button !== 0) return;
     const t = e.target as HTMLElement;
     // empty page (not a word, not a markup): a click selects a picture there, a drag draws a box that selects everything it touches
-    if (!(t === e.currentTarget || t.classList.contains('page-canvas') || t.classList.contains('textLayer'))) return;
+    const ghost = !!t.closest('.textLayer') && vacated(...toPage(e.clientX, e.clientY));
+    if (!(ghost || t === e.currentTarget || t.classList.contains('page-canvas') || t.classList.contains('textLayer'))) return;
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     const before = additive ? ed.selectedIds : [];
     // finish any text being typed, then keep the browser from starting a text selection
@@ -549,6 +557,8 @@ function PageViewInner({ pdf, index, size, rev, registerEl }: Props) {
     if (!span || !textRef.current!.contains(span) || !span.textContent?.trim()) return;
     const r = span.getBoundingClientRect();
     const [cx, cy] = toPage(r.left + r.width / 2, r.top + r.height / 2);
+    // words that were moved away or deleted are only a ghost in the text layer: don't bring them back
+    if (vacated(cx, cy)) return;
 
     // already editing this text? reopen that edit instead of stacking a second one
     const existing = ed.annots.find(

@@ -3,6 +3,14 @@ export type Release = { version: string; title: string; items: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: '1.3.3',
+    title: 'Deleted text stays deleted',
+    items: [
+      'Clicking the empty spot where you moved or deleted part of the page no longer brings the old words back as an edit.',
+      'You can start a new selection box on that spot, and it will not pick up the deleted words again.',
+    ],
+  },
+  {
     version: '1.3.2',
     title: 'Grab part of the page and move it',
     items: [
